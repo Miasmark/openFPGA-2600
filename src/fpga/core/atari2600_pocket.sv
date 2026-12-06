@@ -184,7 +184,8 @@ wire        ss_si, ss_c_main, ss_c_pd, ss_c_va, ss_c_lg, ss_c_sk, ss_c_vx, ss_c_
 // the RAM state port (RIOT 0, FA2 1, AtariVox 2) and the SRAM cartridge port
 wire        ss_ram, ss_rwe;
 wire  [1:0] ss_rsel;
-wire  [7:0] ss_ra, ss_rq_main;
+wire  [9:0] ss_ra;              // the AtariVox's state port takes all ten bits, the RIOT's and FA2's eight
+wire  [7:0] ss_rq_main;
 wire [31:0] ss_rd, ss_rq_vox;
 wire        ss_t_own, ss_t_rd, ss_t_wr;
 wire [16:0] ss_t_addr;
@@ -1273,7 +1274,7 @@ Atari7800 main
 	.ss_so        (ss_c_main),
 	.ss_ram       (ss_ram && ss_rsel != 2'd2),
 	.ss_rsel      (ss_rsel[0]),
-	.ss_ra        (ss_ra),
+	.ss_ra        (ss_ra[7:0]),
 	.ss_rwe       (ss_rwe),
 	.ss_rd        (ss_rd[7:0]),
 	.ss_rq        (ss_rq_main),

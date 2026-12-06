@@ -127,6 +127,15 @@ def build():
     put('BEND', [int(P.BEND_HZ * (b - 5) + (P.BEND_HZ / 2 if b < 5 else 0)) for b in range(16)])
     put('PITCHF', [q(1.0 + 0.16 * (p - 88) / 62.0, 16) if p > 88 else 65536 for p in range(256)])
     put('ALLOJ', [P.ALLOJ.get(i, 0) for i in range(72)])
+    put('PAUSE', P.PAUSE_MS)
+    # an effect's pulse at a whole rate in this list runs a tick longer (sjfx.py)
+    perx = (44, 51, 53, 56, 63, 77, 87, 88, 92, 104, 127, 151)
+    put('PERX', [1 if r in perx else 0 for r in range(256)])
+    # the swept noise band (FX_NSWEEP): its centre (Q16 of the start's) and level (Q16) at 33 points of the sweep
+    put('SWF', [q(0.5 + 1.35 * i / 32.0, 16) for i in range(33)])
+    put('SWL', [q(math.exp(-5.0 * (i / 32.0) / 20.0 * math.log(10)), 16) for i in range(33)])
+    # "Ready" (SCP V): RR EH ED IY at a flat Pitch 69, the Pitch put back after
+    put('READY', [22, 69, 148, 131, 176, 128, 0x100])
 
     # the allophone table
     rows = []

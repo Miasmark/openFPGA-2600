@@ -113,7 +113,7 @@ module a26_ss_ctl (
 
 	output logic             ss_ram,          // a RAM's state port
 	output logic      [1:0]  ss_rsel,         // 0 RIOT, 1 FA2, 2 AtariVox register file
-	output logic      [7:0]  ss_ra,
+	output logic      [9:0]  ss_ra,
 	output logic             ss_rwe,
 	output logic     [31:0]  ss_rd,           // the byte RAMs take [7:0]
 	input  wire logic  [7:0] ss_rq8,          // RIOT or FA2 (ss_rsel)
@@ -261,7 +261,7 @@ module a26_ss_ctl (
 	logic [5:0] hcnt = 6'd0;
 	initial begin
 		frz = 1'b0; ss_en = 1'b0; si_q = 1'b0; rot = 1'b0;
-		ss_ram = 1'b0; ss_rsel = 2'd0; ss_ra = 8'd0; ss_rwe = 1'b0; ss_rd = 32'd0;
+		ss_ram = 1'b0; ss_rsel = 2'd0; ss_ra = 10'd0; ss_rwe = 1'b0; ss_rd = 32'd0;
 		t_own = 1'b0; t_rd = 1'b0; t_wr = 1'b0; t_addr = 17'd0; t_wdata = 8'd0;
 	end
 
@@ -461,13 +461,13 @@ module a26_ss_ctl (
 				end else if (in_riot || in_fa2) begin
 					ss_ram <= 1'b1;
 					ss_rsel <= in_riot ? 2'd0 : 2'd1;
-					ss_ra <= rb_i;
+					ss_ra <= 10'(rb_i);
 					bi <= 6'd0;
 					ost <= O_SRAM;
 				end else if (in_avox) begin
 					ss_ram <= 1'b1;
 					ss_rsel <= 2'd2;
-					ss_ra <= 8'(w - WA'(SS_W_AVOX));
+					ss_ra <= 10'(w - WA'(SS_W_AVOX));
 					bi <= 6'd0;
 					ost <= O_SRAMR;
 				end else begin                            // cart RAM: 4 bytes through the SRAM port
@@ -481,7 +481,7 @@ module a26_ss_ctl (
 			end
 			O_SRAM: begin                                 // a byte RAM: address bi + 1 out, byte bi in
 				bi <= bi + 6'd1;
-				ss_ra <= ss_ra + 8'd1;
+				ss_ra <= ss_ra + 10'd1;
 				if (bi != 6'd0)
 					v <= {v[23:0], ss_rq8};
 				if (bi == 6'd4) begin
@@ -613,12 +613,12 @@ module a26_ss_ctl (
 				else if (in_riot || in_fa2) begin
 					ss_ram <= 1'b1;
 					ss_rsel <= in_riot ? 2'd0 : 2'd1;
-					ss_ra <= rb_i;
+					ss_ra <= 10'(rb_i);
 					ost <= O_ARAM;
 				end else if (in_avox) begin
 					ss_ram <= 1'b1;
 					ss_rsel <= 2'd2;
-					ss_ra <= 8'(w - WA'(SS_W_AVOX));
+					ss_ra <= 10'(w - WA'(SS_W_AVOX));
 					ss_rd <= sb_q;
 					ss_rwe <= 1'b1;
 					ost <= O_ARAM;
@@ -653,7 +653,7 @@ module a26_ss_ctl (
 					ss_rd <= {24'd0, v[31:24]};
 					ss_rwe <= 1'b1;
 					if (bi != 6'd0)
-						ss_ra <= ss_ra + 8'd1;
+						ss_ra <= ss_ra + 10'd1;
 					v <= {v[23:0], 8'd0};
 					bi <= bi + 6'd1;
 				end

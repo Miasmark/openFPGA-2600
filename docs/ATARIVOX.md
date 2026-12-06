@@ -296,18 +296,16 @@ and it computes the sound.
 | Part | What |
 |---|---|
 | `avox_rx.sv` | The serial input: 8N1, a bit every 744 clk_sys; serial control mode (`\0` enters; `\` and anything else, or `X`, leaves; R clears and stops, V says "Ready", W resets, the rest is swallowed); the 64-byte buffer, with DOWN low from 32 bytes |
-| `avox_engine.sv` | 4 clocks an instruction (3.6 million a second); 64 registers and 192 words of data memory in two block RAM copies; one 27x27 multiplier; a 4,096 x 20-bit data ROM; a 1,024 x 40-bit program ROM |
-| `atarivox.sv` | The 16,384 Hz tick (874 clk_sys, 866 on the PAL clock) and the two above |
-| `tools/atarivox/voxprog.py` | The program: the synthesizer (every other tick: the voice's envelope oscillator, five tone oscillators, noise on 4 and 5, the envelope and master volume, 8,192 samples a second), the output low-pass (every tick: two poles at 2.2 kHz) and the interpreter (on the other ticks, as a coroutine) |
-| `tools/atarivox/vox_rom.py` | The data ROM: half a sine period, the speed, bend and length tables, and 264 segment records, which are `sjsynth.py`'s allophones and effects written out as data |
+| `avox_engine.sv` | 4 clocks an instruction (3.6 million a second); 128 registers and 896 words of data memory in two block RAM copies; one 27x27 multiplier (also by a 16-bit constant, `muli`); a 20,480 x 20-bit data ROM; a 4,096 x 42-bit program ROM; two 32-bit xorshift noise sources; a 16-sample output FIFO read at every tick |
+| `atarivox.sv` | The 16,052 Hz tick (892 clk_sys, 884 on the PAL clock: two a chip sample at 8,026 Hz) and the two above; the engine's sample two bits down for the mix |
+| `tools/atarivox/voxsrc.py` | The program, in a small part of Python: the planner (codes in, each sound's plan out as a record: segments, frames, parameters) and the synthesizer (Davie's model: chip samples, the AtariVox's low pass every tick). Run as Python it is the specification |
+| `tools/atarivox/voxc.py` | Runs voxsrc.py as Python (the specification), and compiles it to the engine's instructions |
+| `tools/atarivox/vox_rom2.py` | The data ROM: the plans, the allophone table and the tables (below, "The port") |
 | `tools/atarivox/voxeng.py` | The instruction set, an assembler, and an emulator that matches the RTL clock for clock |
 
-The interpreter turns each sound into segments (an allophone is 1 to 3:
-a vowel 1, a diphthong 2, a stop 3 for closure, burst and aspiration) and
-hands them to the synthesizer one at a time. The synthesizer starts each
-segment from wherever the last one's glide had got to, as `sjsynth.py`
-does. A sound's length is the manual's length x its type's factor x the
-speed factor x FAST/SLOW, from the same tables as the model.
+The first engine (1.1.0: `voxprog.py`, `vox_rom.py`, `sjsynth.py`'s
+model) is in the repository's history; this one plays Andrew Davie's
+measured model (below, "The port").
 
 **Checks.**
 
@@ -372,7 +370,7 @@ even on Loud (owner's hardware test), so each level moved up two steps.
 | 3 | Test cartridge (`sim/vox_test.py`) | Done |
 | 4 | The FPGA engine, its program and ROM (above) | Done, in simulation |
 | 5 | Into the core (`POCKET_ATARIVOX`), with the menu setting | Done; whole-core simulation with Juno First and Stratovox; on hardware it says its words clearly at every level (second test build) |
-| 6 | The port of Andrew Davie's measured SpeakJet model (below, "The port") | Specification done (`sjport.py`, 0.8 dB from the reference on phrases); the engine's program and ROM next |
+| 6 | The port of Andrew Davie's measured SpeakJet model (below, "The port") | Done in simulation: the program equal to its specification on every test item, the RTL to the emulator on every unit test; a hardware build next |
 
 ## The port
 
@@ -495,20 +493,46 @@ sjfx.py's (`score_vs_ref.py --against fx eng`), and against the reference
 1.46 / 1.51 / 1.15 dB (allophones, effects, phrases), the noise floor
 above plus the integers' cost.
 
-**Next: the engine.** The program (`voxprog.py`) is rewritten to
-`sjeng.py` over `vox_rom2.py`'s image, checked against it sample by sample
-in the emulator as the first engine was against `sjsynth.py`, then the RTL against
-the emulator (`sim/atarivox/run.sh`). Expected changes to the hardware:
+**The engine's program: `tools/atarivox/voxsrc.py`, `voxc.py`.** The
+planner and the synthesizer are written once, in a small part of Python
+(integers; the engine's multiply, shifts through it, the data ROM, state
+in `g`). Run as Python (`voxc.py`, the `vox` renderer) it is the engine's
+specification: 1.43 / 1.45 / 1.14 dB against the reference (allophones,
+effects, phrases), the noise floor above. `voxc.py` compiles the same
+functions to the engine's instructions: functions called from one place
+written into their callers, locals sharing registers where their lives
+don't overlap, the synthesizer's busiest state in pinned registers. 3,961
+of 4,096 program words, 657 of the 768 data words a save state keeps.
 
-- the tick: 16,052 Hz (two per chip sample at 8,026 Hz), from 16,384;
-- the program ROM: more than 1,024 words (the planner's rules), so the
-  program counter widens; the data ROM: the plans, the allophone table and
-  the effects (a few thousand words more); a few more block RAMs;
-- the data memory: the current sound's segments and the effects' comb
-  buffer may need more than its 192 words;
-- save states (`docs/SAVESTATE.md`): the engine's scan chain (the program
-  counter's width) and the register file's place in the blob (256 words
-  now) change with it, so the save-state layout's version moves on.
+How it runs: the planner reads codes (looking ahead in the FIFO for the
+next sound, `out 1` / `in 4`) and writes each sound into one of two record
+buffers once the sound playing has 120 samples left; at every function
+entry and loop it polls `in 0`, and while the output FIFO has room for two
+samples the synthesizer computes a chip sample and puts it through the low
+pass twice. Departures from `sjeng.py` / `sjfx.py`, all in the
+specification: the voice's place for the next sound is the last
+segment's end frame as planned (the planner runs ahead of the voice);
+glides interpolate by t (Q16, one division a segment for its reciprocal)
+rather than step; the swept noise band's coefficients are computed when
+the sweep moves to another of its 33 points; the high pass and low pass
+are set to 0 within 64 of it when the voice is silent (flooring would
+leave them short, and the core's save waits for a silent voice).
+
+Speed: speech about 230 instructions a chip sample, the heaviest effects
+about 400, of 446. A segment's start takes up to about 1,600, which the
+16-sample output FIFO covers.
+
+**Checks.**
+
+- **The program against its specification** (`voxeng.py` against
+  `voxc.py`'s Python mode): all 72 allophones, 55 effects and 16 phrases,
+  bytes fed as a game sends them: every sample equal, no tick without a
+  sample, the planner never late.
+- **The RTL against the emulator** (`sim/atarivox/run.sh`): the
+  allophones, the effects, speed and bend, serial control (aborts,
+  "Ready"), Star Raiders' opening (`+ms=4000`: it pauses 2 s) and the
+  title-like phrase: about 580,000 samples, every one equal at the same
+  clock, no tick missed.
 
 ## Tools
 
@@ -519,11 +543,13 @@ the emulator (`sim/atarivox/run.sh`). Expected changes to the hardware:
   through the engine's specification at 16,052 Hz; `tools/atarivox/sjport.py OUT.wav CODES...`
   (`--trace`: each sound's plan as played); `speakjet_ref/build/dump_plans
   CODES...`: the reference's plans for the same phrase, to compare.
+- `tools/atarivox/voxc.py OUT.wav CODES...`: the program run as Python,
+  the specification (16,052 Hz); `--asm OUT.s` the compiled program.
 - `tools/atarivox/sjhw.py OUT.wav CODES...` or `--log tb.log`: the same
-  codes through the engine's program in the emulator, as the FPGA plays
-  them (16,384 Hz). `--build DIR` writes the engine's ROM images
+  codes through the compiled program in the emulator, as the FPGA plays
+  them (16,052 Hz). `--build DIR` writes the engine's ROM images
   (`src/fpga/core/atarivox/vox_*rom.{hex,mif}`); rerun it after changing
-  `voxprog.py` or `vox_rom.py`.
+  `voxsrc.py`, `voxc.py` or `vox_rom2.py`.
 - `sim/atarivox/run.sh BYTES` (hex bytes, `gap MS`): the unit test, RTL
   against the emulator. The byte files are in `sim/atarivox/`; the
   title-like phrase comes from `python3 sim/atarivox/make_phrase.py >

@@ -2,7 +2,7 @@
 """The port of the reference SpeakJet model (speakjet_ref/, Andrew Davie's
 library, measured from two real AtariVoxes) into the shape the engine can
 run (docs/ATARIVOX.md, "The port"). It is the engine's specification: the
-program (voxprog.py) is to match it as the old one matched sjsynth.py, and
+program (voxsrc.py, by way of sjeng.py and sjfx.py) is built from it, and
 score_vs_ref.py measures it against the reference.
 
   sjport.py OUT.wav CODES...

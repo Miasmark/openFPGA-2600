@@ -1120,13 +1120,17 @@ module tb_load;
 
 `ifdef POCKET_ATARIVOX
 	// ---------------- AtariVox voice (+voxpcm) ----------------
-	// Every sample the AtariVox engine puts out (16,384 Hz, s16le) to
-	// vox.pcm; tools/atarivox/sjhw.py's write_wav scale is x8.
+	// The sample the AtariVox engine's output FIFO gives up at every tick
+	// (16,052 Hz, s16le, the engine's full scale: sjhw.py's write_wav's) to
+	// vox.pcm.
 	integer voxpcm_fd = 0;
 	initial if ($test$plusargs("voxpcm")) voxpcm_fd = $fopen("vox.pcm", "wb");
-	always @(posedge clk_sys)
-		if (voxpcm_fd != 0 && dut.atarivox.engine.sample_strobe)
-			$fwrite(voxpcm_fd, "%c%c", dut.atarivox.sample[7:0], dut.atarivox.sample[15:8]);
+	logic voxpcm_t = 1'b0;
+	always @(posedge clk_sys) begin
+		voxpcm_t <= dut.atarivox.tick;
+		if (voxpcm_fd != 0 && voxpcm_t)
+			$fwrite(voxpcm_fd, "%c%c", dut.atarivox.engine.sample[7:0], dut.atarivox.engine.sample[15:8]);
+	end
 `endif
 
 	// ---------------- save device probe ----------------

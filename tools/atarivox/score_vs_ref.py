@@ -10,8 +10,10 @@ RENDERER is one of
     port        the port of the reference's model (sjport.py)
     portx       sjport.py with the engine's noise source (sjfx.py's xorshift)
     fx          the port in the engine's integer arithmetic (sjfx.py)
-    eng         the engine's specification: the planner in integers from the
-                data ROM (sjeng.py) playing through sjfx.py
+    eng         the planner in integers from the data ROM (sjeng.py) playing
+                through sjfx.py
+    vox         the engine's program (voxsrc.py) run as Python (voxc.py): the
+                engine's specification
     ref:MASK    the reference with its audit rules in MASK (decimal) turned off
     seed:N      the reference with another noise seed: what a different random
                 sequence alone scores (the measure's floor for hiss and noise)
@@ -118,6 +120,8 @@ def render(who, name, codes):
         subprocess.run([sys.executable, os.path.join(HERE, 'sjfx.py'), path] + args, **q)
     elif who == 'eng':
         subprocess.run([sys.executable, os.path.join(HERE, 'sjeng.py'), path] + args, **q)
+    elif who == 'vox':
+        subprocess.run([sys.executable, os.path.join(HERE, 'voxc.py'), path] + args, **q)
     else:
         raise SystemExit('unknown renderer ' + who)
     return path

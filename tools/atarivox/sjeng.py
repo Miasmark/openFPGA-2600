@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The engine's specification (docs/ATARIVOX.md, "The port"): sjport.py's
 planner in integers, reading nothing but the data ROM (vox_rom2.py), and
-sjfx.py's integer synthesizer playing what it plans. The engine's program
-(voxprog.py) is to match this sample for sample.
+sjfx.py's integer synthesizer playing what it plans: the step before the
+engine's program (voxsrc.py), which takes it further.
 
   sjeng.py [--trace] OUT.wav CODES...
 

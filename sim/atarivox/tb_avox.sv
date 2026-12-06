@@ -3,7 +3,7 @@
 // bit) and logs, by clock (0 = the first clock out of reset):
 //   P clk byte     a byte entering the buffer
 //   A clk / R clk  serial control R (abort) / V ("Ready")
-//   O clk sample   an output sample (the engine's out 0)
+//   O clk sample   the sample the output FIFO gives up at a tick
 // tools/atarivox/vox_check.py replays the P/A/R events through the emulator
 // and compares every O line.
 //
@@ -19,19 +19,21 @@ module tb_avox;
 
 	wire down_n;
 	wire signed [15:0] sample;
-	atarivox dut (.ss_en(1'b0), .ss_frz(1'b0), .ss_si(1'b0), .ss_so(), .ss_ram(1'b0), .ss_ra(8'd0), .ss_rwe(1'b0), .ss_rd(32'd0), .ss_rq(), .quiet(),
+	atarivox dut (.ss_en(1'b0), .ss_frz(1'b0), .ss_si(1'b0), .ss_so(), .ss_ram(1'b0), .ss_ra(10'd0), .ss_rwe(1'b0), .ss_rd(32'd0), .ss_rq(), .quiet(),
 		.clk(clk), .reset(reset), .pal(pal), .line(line), .down_n(down_n), .sample(sample));
 
 	longint cyc = 0;
 	integer lf;
+	logic tick_d = 0;
 	always @(posedge clk) begin
+		tick_d <= !reset && dut.tick;
 		if (reset) cyc <= 0;
 		else begin
 			cyc <= cyc + 1;
 			if (dut.rx.push && dut.rx.count != 7'd64) $fwrite(lf, "P %0d %0d\n", cyc, dut.rx.got_byte);
 			if (dut.rx.abort_set) $fwrite(lf, "A %0d\n", cyc);
 			if (dut.rx.ready_set) $fwrite(lf, "R %0d\n", cyc);
-			if (dut.engine.sample_strobe) $fwrite(lf, "O %0d %0d\n", cyc - 1, sample);
+			if (tick_d) $fwrite(lf, "O %0d %0d\n", cyc - 1, dut.engine.sample);
 		end
 	end
 

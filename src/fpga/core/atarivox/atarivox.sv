@@ -7,9 +7,9 @@
 // the DOWN pin and is low while the buffer is half full.
 //
 // Save states (docs/SAVESTATE.md): the scan chain runs through div, avox_rx
-// and avox_engine (ss_si to ss_so, 235 bits); the engine's register file
+// and avox_engine (ss_si to ss_so, 571 bits); the engine's register file
 // through its state port (ss_ram). `quiet`: nothing coming in or waiting,
-// and the voice silent (the engine's sample 0) for 4,096 ticks (0.25 s).
+// and the voice silent (the engine's sample 0) for 4,096 ticks (0.26 s).
 //
 // MIT licence, as the rest of the Pocket port's own code.
 
@@ -19,7 +19,7 @@ module atarivox (
 	input  logic               ss_si,
 	output logic               ss_so,
 	input  logic               ss_ram,      // the register file's state port
-	input  logic        [7:0]  ss_ra,
+	input  logic        [9:0]  ss_ra,
 	input  logic               ss_rwe,
 	input  logic       [31:0]  ss_rd,
 	output logic       [31:0]  ss_rq,
@@ -31,15 +31,16 @@ module atarivox (
 	input  logic               line,
 	output logic               down_n,
 
-	output logic signed [15:0] sample       // 16,384 Hz, held; full scale about +-4096 x master/128
+	output logic signed [15:0] sample       // 16,052 Hz, held; full scale +-8192
 );
 
-	// 16,384 Hz from clk_sys: 874 x 16,384 = 14.32 MHz (NTSC), 866 for PAL
-	// (14.19 MHz); both within 0.1%.
+	// 16,052 Hz from clk_sys: 892 x 16,052 = 14.32 MHz (NTSC), 884 for PAL
+	// (14.19 MHz); both within 0.1%: two ticks a sample of the SpeakJet's
+	// 8,026 Hz.
 	/* verilator lint_off PROCASSINIT */  // power-up value (DEVELOPING.md, "Power-up values")
 	logic [9:0] div = 10'd0;
 	/* verilator lint_on PROCASSINIT */
-	wire  [9:0] div_last = pal ? 10'd865 : 10'd873;
+	wire  [9:0] div_last = pal ? 10'd883 : 10'd891;
 	wire        tick = (div == div_last);
 	logic ss_c1, ss_c2;
 	always_ff @(posedge clk)
@@ -48,8 +49,11 @@ module atarivox (
 		else if (!ss_frz)
 			div <= (reset || tick) ? 10'd0 : div + 10'd1;
 
-	logic       abort_set, ready_set, pop, nonempty, half_full;
-	logic [7:0] q;
+	logic       abort_set, ready_set, pop, half_full, peek_valid;
+	logic [7:0] q, peek_q;
+	logic [6:0] count;
+	logic [5:0] peek;
+	logic signed [15:0] vsample;
 
 	logic rx_idle;
 	avox_rx rx (
@@ -65,7 +69,13 @@ module atarivox (
 		.ready_set (ready_set),
 		.pop       (pop),
 		.q         (q),
-		.nonempty  (nonempty),
+		.count_o   (count),
+		.peek      (peek),
+		.peek_q    (peek_q),
+		.peek_valid(peek_valid),
+		/* verilator lint_off PINCONNECTEMPTY */
+		.nonempty  (),
+		/* verilator lint_on PINCONNECTEMPTY */
 		.half_full (half_full)
 	);
 
@@ -85,13 +95,15 @@ module atarivox (
 		.abort_set     (abort_set),
 		.ready_set     (ready_set),
 		.fifo_q        (q),
-		.fifo_nonempty (nonempty),
+		.fifo_count    (count),
 		.fifo_pop      (pop),
-		.sample        (sample),
-		/* verilator lint_off PINCONNECTEMPTY */  // the held sample is enough
-		.sample_strobe ()
-		/* verilator lint_on PINCONNECTEMPTY */
+		.peek          (peek),
+		.peek_q        (peek_q),
+		.peek_valid    (peek_valid),
+		.sample        (vsample)
 	);
+	// the engine's full scale (+-32767) is about 3.5 times the first engine's; two bits down keeps the mix's level
+	assign sample = vsample >>> 2;
 
 	assign down_n = ~half_full;
 	assign ss_so  = ss_c2;

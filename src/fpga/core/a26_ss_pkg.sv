@@ -5,21 +5,21 @@
 /* verilator lint_off UNUSEDPARAM */  // the whole layout, some words for later steps
 package a26_ss_pkg;
 	localparam logic [31:0] SS_MAGIC         = 32'h41323653;   // "A26S"
-	localparam logic [31:0] SS_VERSION       = 32'd1;
+	localparam logic [31:0] SS_VERSION       = 32'd2;
 	localparam int          SS_BLOB_BYTES    = 131072;
 	localparam int          SS_HDR_WORDS     = 16;
 	localparam int          SS_PAYLOAD       = 36800;
 	localparam int          SS_W_CHAIN       = 16;
-	localparam int          SS_W_RIOT        = 512;
-	localparam int          SS_W_FA2         = 544;
-	localparam int          SS_W_AVOX        = 608;
-	localparam int          SS_W_CDATA       = 864;
-	localparam int          SS_W_GAP         = 865;
+	localparam int          SS_W_RIOT        = 128;
+	localparam int          SS_W_FA2         = 160;
+	localparam int          SS_W_AVOX        = 224;
+	localparam int          SS_W_CDATA       = 992;
+	localparam int          SS_W_GAP         = 993;
 	localparam int          SS_W_CRAM        = 1024;
 	localparam int          SS_W_END         = 9216;
 	localparam int          SS_CRAM_BYTES    = 32768;
-	localparam int          SS_CHAIN_BITS    = 3053;
-	localparam logic [31:0] SS_CHAIN_SIG     = 32'h1B18D91B;
+	localparam int          SS_CHAIN_BITS    = 3389;
+	localparam logic [31:0] SS_CHAIN_SIG     = 32'h41015F92;
 	localparam logic [31:0] SS_FLAGS_CHECKED = 32'h00000001;
 	localparam int          SS_H_MAGIC        = 0;
 	localparam int          SS_H_VERSION      = 1;

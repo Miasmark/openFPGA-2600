@@ -33,16 +33,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", ".."))
 
 MAGIC = 0x41323653          # "A26S"
-VERSION = 1
+VERSION = 2
 BLOB_BYTES = 131072
 HDR_WORDS = 16
 # payload areas, in 32-bit words from the blob's start
 W_CHAIN = 16                # the scan chain, first bit out in bit 31 of the first word
-W_RIOT = 512                # RIOT RAM, 128 bytes, the first in bits 31-24
-W_FA2 = 544                 # FA2 work RAM, 256 bytes
-W_AVOX = 608                # AtariVox register file, 256 words
-W_CDATA = 864               # the SRAM's cartridge byte register at the freeze (bits 7-0; the rest 0)
-W_GAP = 865                 # unused, 0
+W_RIOT = 128                # RIOT RAM, 128 bytes, the first in bits 31-24
+W_FA2 = 160                 # FA2 work RAM, 256 bytes
+W_AVOX = 224                # AtariVox register file and data memory, words 0-767
+W_CDATA = 992               # the SRAM's cartridge byte register at the freeze (bits 7-0; the rest 0)
+W_GAP = 993                 # unused, 0
 W_CRAM = 1024               # cartridge RAM, 32 KiB (the SRAM's cart area, bytes 0-32767)
 W_END = 9216                # the live part ends: 36,864 bytes
 CRAM_BYTES = 32768
@@ -75,7 +75,7 @@ HAND = [
     ("virtual_axis5", 245, "slot, per axis {pos16, vel, analog_on, rest, rest_valid}, axes 0-1 phase"),
     ("lightgun", None, "(generated: lightgun.sv)"),
     ("EEPROM_24LC0X", None, "(generated: EEPROM_24LC256.sv, the SaveKey's bus state)"),
-    ("atarivox", 235, "div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, scp, esc}, {wp, rp, count}; avox_engine's 130 bits and its RAMs' 38 address bits"),
+    ("atarivox", 571, "div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, scp, esc}, {wp, rp, count}; avox_engine's 457 bits (with its 16-sample output FIFO) and its RAMs' 47 address bits"),
     ("atari2600_pocket", 15, "{ms_div, ms_tick}: the virtual axes' 1 kHz tick"),
 ]
 
@@ -145,7 +145,7 @@ def doc_text():
           "| %d-%d | %d-%d | 0 |" % (4 * (W_CHAIN + cw), 4 * W_RIOT - 1, W_CHAIN + cw, W_RIOT - 1),
           "| %d-%d | %d-%d | RIOT RAM, 128 bytes, four a word (the first in bits 31-24) |" % (4 * W_RIOT, 4 * W_FA2 - 1, W_RIOT, W_FA2 - 1),
           "| %d-%d | %d-%d | FA2 work RAM, 256 bytes, as the RIOT RAM |" % (4 * W_FA2, 4 * W_AVOX - 1, W_FA2, W_AVOX - 1),
-          "| %d-%d | %d-%d | AtariVox register file, 256 words |" % (4 * W_AVOX, 4 * W_GAP - 1, W_AVOX, W_GAP - 1),
+          "| %d-%d | %d-%d | AtariVox register file and data memory, words 0-767 |" % (4 * W_AVOX, 4 * W_CDATA - 1, W_AVOX, W_CDATA - 1),
           "| %d-%d | %d | the SRAM controller's cartridge byte (`c_rdata`) at the freeze, bits 7-0 (the rest 0): what the 6507 reads on a cycle that issues no new SRAM access (section 2.2) |" % (4 * W_CDATA, 4 * W_CDATA + 3, W_CDATA),
           "| %d-%d | %d-%d | 0 |" % (4 * W_GAP, 4 * W_CRAM - 1, W_GAP, W_CRAM - 1),
           "| %d-%d | %d-%d | cartridge RAM: the SRAM's cartridge area, bytes 0-%d, as the RIOT RAM |" % (4 * W_CRAM, 4 * W_END - 1, W_CRAM, W_END - 1, CRAM_BYTES - 1),

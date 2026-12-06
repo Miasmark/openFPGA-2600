@@ -46,6 +46,10 @@ module avox_rx #(
 
 	input  logic       pop,
 	output logic [7:0] q,
+	output logic [6:0] count_o,         // bytes in the FIFO
+	input  logic [5:0] peek,            // a byte further on: peek_q is the FIFO's byte peek
+	output logic [7:0] peek_q,          //   (0 the oldest), peek_valid whether there is one;
+	output logic       peek_valid,      //   both as of the clock before
 	output logic       nonempty,
 	output logic       half_full
 );
@@ -136,11 +140,16 @@ module avox_rx #(
 	logic [6:0] count = 7'd0;
 	/* verilator lint_on PROCASSINIT */
 	(* ramstyle = "M10K, no_rw_check" *) logic [7:0] mem [0:63];
+	(* ramstyle = "M10K, no_rw_check" *) logic [7:0] mem_p [0:63];   // a copy for the engine's look ahead
 	assign ss_c[2] = esc;
 	always_ff @(posedge clk) if (!(ss_en || ss_frz)) begin
-		if (push && count != 7'd64)
-			mem[wp] <= got_byte;
+		if (push && count != 7'd64) begin
+			mem[wp]   <= got_byte;
+			mem_p[wp] <= got_byte;
+		end
 		q <= mem[rp + (pop ? 6'd1 : 6'd0)];
+		peek_q <= mem_p[rp + peek];
+		peek_valid <= {1'b0, peek} < count;
 	end
 
 	always_ff @(posedge clk) if (ss_en)
@@ -163,6 +172,7 @@ module avox_rx #(
 	assign ss_so = ss_c[3];
 	assign idle = (bitn == 4'd0) && !got && !esc && (count == 7'd0);
 
+	assign count_o   = count;
 	assign nonempty  = (count != 7'd0);
 	assign half_full = (count >= 7'd32);
 
