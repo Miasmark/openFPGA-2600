@@ -39,3 +39,8 @@ dist/Cores/Miasmark.2600/licenses/
 __pycache__/
 # Save files are user data, like the game images
 *.[sS][aA][vV]
+# The SpeakJet reference's build and the voice scorer's renders
+tools/atarivox/speakjet_ref/build/
+tools/atarivox/work/
+tools/atarivox/speakjet_ref/src/
+tools/atarivox/sj_plans.json
