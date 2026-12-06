@@ -457,10 +457,25 @@ findings:
   (`score_vs_ref.py seed:N`). The port (sjport.py) uses the reference's own
   sequence, so its figures above sit under that floor.
 
+Everything per sample is integer: the effects' smoothing and leaps, their
+slow wander and level wobble (a second xorshift, `in 6`), the hiss's
+thump, an effect's burst, a stop's low pulse, the swept noise (its
+coefficients at 33 points of the sweep), the voice's period (a table for
+the speech's, a division for an effect's pulse) and the noise filter's
+coefficients (the sine table, a table of exp(-pi nw / rate) on 16 Hz
+steps, a square-root table); once a segment, per-tick factors by
+exp(c / n) as 1 + x + x^2/2 + x^3/6.
+
 What the integers cost, sjfx.py against sjport.py with the same noise
-source (`score_vs_ref.py --against portx fx`): allophones 0.38 dB, effects
-0.53, phrases 0.28; against the reference: 1.47, 1.47, 1.15 (the floor
-above plus that).
+sources (`score_vs_ref.py --against portx fx`): allophones 0.37 dB, effects
+0.65, phrases 0.28; against the reference about the floor above plus that.
+
+**The engine's budget.** At 4 clocks an instruction on clk_sys and a tick
+of 16,052 Hz the engine has about 446 instructions a chip sample. Counted
+on the integer model: a voiced sample about 90, a hiss about 115, the
+heaviest effect about 240, the AtariVox's low pass about 12 a tick; the
+planner takes the rest. A sample that runs past a tick is fine (the tick is
+latched); only a tick raised while one is pending is lost.
 
 **Next: the engine.** The program (`voxprog.py`) and ROM (`vox_rom.py`) are
 rewritten to `sjport.py`, checked against it sample by sample in the

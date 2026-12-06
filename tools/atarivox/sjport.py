@@ -140,6 +140,7 @@ class Port:
         self.fast = self.slow = False
         self.rnd = 0x12345678
         self.rng = 0x2545F491
+        self.rng2 = 0x9E3779B9
         self.rnj = 0x9E3779B9
         self.last = None            # the frame the voice is at
         self.last_voiced = False    # the last sound ended voiced
@@ -189,6 +190,13 @@ class Port:
         return (self.rnd >> 8) * (1.0 / 16777216.0) - 0.5
 
     def rj(self):
+        if XORSHIFT:
+            x = self.rng2
+            x ^= (x << 13) & 0xFFFFFFFF
+            x ^= x >> 17
+            x ^= (x << 5) & 0xFFFFFFFF
+            self.rng2 = x
+            return ((x >> 16) - 32768) / 65536.0
         self.rnj = (self.rnj * 1664525 + 1013904223) & 0xFFFFFFFF
         return (self.rnj >> 8) * (1.0 / 16777216.0) - 0.5
 
