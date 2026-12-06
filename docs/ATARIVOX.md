@@ -372,9 +372,92 @@ even on Loud (owner's hardware test), so each level moved up two steps.
 | 3 | Test cartridge (`sim/vox_test.py`) | Done |
 | 4 | The FPGA engine, its program and ROM (above) | Done, in simulation |
 | 5 | Into the core (`POCKET_ATARIVOX`), with the menu setting | Done; whole-core simulation with Juno First and Stratovox; on hardware it says its words clearly at every level (second test build) |
+| 6 | The port of Andrew Davie's measured SpeakJet model (below, "The port") | Specification done (`sjport.py`, 0.8 dB from the reference on phrases); the engine's program and ROM next |
+
+## The port
+
+**The reference.** Andrew Davie's SpeakJet library
+(<https://github.com/andrew-davie/SpeakJet>, MIT licence) is measured from
+recordings of two real AtariVoxes: every allophone's formants, levels and
+lengths, the chip's true rate (about 8,026 Hz, not the manual's 8,192), the
+voice's pulse, the output filter, how sounds join. Its own score puts its
+allophones at about the distance between two real recordings of the chip.
+It is now the reference this voice is measured against
+(`tools/atarivox/speakjet_ref/`: `build.sh` fetches it at a pinned commit,
+nothing of it is committed).
+
+**The measure.** `tools/atarivox/score_vs_ref.py` renders the 72 allophones,
+the 55 effects and 16 phrases through a renderer and through the reference
+(its AtariVox output: the chip's samples held, through the board's low
+pass), and compares their levels in third-octave bands over 20 ms blocks:
+the mean difference in dB (0 is identical) and the error in length. For
+scale, the reference's own 0.4.3 release scores about 4.5 dB on every set
+against its 0.5.10.
+
+**The choice (2026-12-06, the owner): the model's data and core rules in
+our engine, not the library on a CPU.** Measured with the library's own
+switches, its 35 special-case rules matter only where sounds join; six of
+them do most of that (15, 17, 18, 19, 33, and 3). A small engine can carry
+the data and those rules; a RISC-V running the library would cost about
+four times the logic.
+
+**The specification: `tools/atarivox/sjport.py`.** What the engine is to
+compute, in Python, as `sjsynth.py` was for the first engine:
+
+- *Plans.* `speakjet_ref/dump_plans.c` (ours) writes every sound's plan as
+  the library makes it (`sj_plans.json`): its segments (the frames it moves
+  between: three formants and their levels, a noise band, a level; lengths
+  in ticks; voicing and flags) and its own parameters (attack, release,
+  onset, the noise's high pass, a stop's low pulse, an effect's burst,
+  wobble and peaking filters). Alone, after a pause, after a voiced and
+  after an unvoiced sound; and each allophone's Repeat copy. These are the
+  ROM's data.
+- *At run time:* the controls (Speed with its three laws, Pitch, Bend,
+  Volume, Fast, Slow; rule 8, vowels longer at a high Pitch); a vowel's
+  move from where the voice is, 5 ms per ERB of F1 or F2 distance; glides'
+  hold and move; the joins (start from the last voiced frame without the
+  attack; the sound before ends without its release, cut by the overlap;
+  vowels, glides, WW and RR cut by 64 - 7.5 d ms plus a few sounds' terms,
+  rules 19 and 33; nasal and vowel overlaps, rule 17; none into TT, rule
+  15; a voiced stop into a vowel, rule 18); stops built as the library's
+  add_stop (the closure from the sound before, Speed and rules 1-7, then the
+  release from its table); Repeat copies; pauses.
+- *Every sample:* the library's tick() at 8,026 Hz: the voice's period
+  (floor(65536 / step) + 1 ticks), its pulse (a step, then a fall over 58
+  ticks), three formants restarting every period, a noise band through a
+  two-pole resonance and two high passes, a stop's low pulse, the effects'
+  tones, sweeps, gates, comb and peaking filters; then the output stage
+  (the volume's measured curve, the bed, a 40 Hz high pass) and the
+  AtariVox's low pass (two poles at 1,609 Hz, Q 0.462, and a zero).
+
+| Renderer (2026-12-06) | Allophones | Effects | Phrases | Phrase length error |
+|---|---|---|---|---|
+| This engine (`sjhw.py`, as the FPGA plays it) | 8.6 dB | 10.8 dB | 9.6 dB | 340 ms |
+| `sjsynth.py` | 8.0 | 10.0 | 9.1 | 338 |
+| The reference without its 35 special rules | 0.32 | 0.02 | 2.29 | 39 |
+| **`sjport.py`** | **0.16** | **0.01** | **0.81** | **4** |
+
+**Next: the engine.** The program (`voxprog.py`) and ROM (`vox_rom.py`) are
+rewritten to `sjport.py`, checked against it sample by sample in the
+emulator as the first engine was against `sjsynth.py`, then the RTL against
+the emulator (`sim/atarivox/run.sh`). Expected changes to the hardware:
+
+- the tick: 16,052 Hz (two per chip sample at 8,026 Hz), from 16,384;
+- the program ROM: more than 1,024 words (the planner's rules), so the
+  program counter widens; the data ROM: the plans, the allophone table and
+  the effects (a few thousand words more); a few more block RAMs;
+- the data memory: the current sound's segments and the effects' comb
+  buffer may need more than its 192 words;
+- save states (`docs/SAVESTATE.md`): the engine's scan chain (the program
+  counter's width) and the register file's place in the blob (256 words
+  now) change with it, so the save-state layout's version moves on.
 
 ## Tools
 
+- `tools/atarivox/score_vs_ref.py RENDERER...` (engine, sjsynth, port,
+  ref:MASK): the scores above; `tools/atarivox/sjport.py OUT.wav CODES...`
+  (`--trace`: each sound's plan as played); `speakjet_ref/build/dump_plans
+  CODES...`: the reference's plans for the same phrase, to compare.
 - `tools/atarivox/sjhw.py OUT.wav CODES...` or `--log tb.log`: the same
   codes through the engine's program in the emulator, as the FPGA plays
   them (16,384 Hz). `--build DIR` writes the engine's ROM images

@@ -105,7 +105,11 @@ int main(int argc, char **argv) {
   printf("{\"commit\": \"see UPSTREAM_COMMIT\", \"rate\": %.1f, \"sounds\": {", RATE);
   for (int code = 128; code <= 254; code++) {
     for (int c = 1; c < 4 && code <= 199; c++) {
-      sj_chip *x = in_context(ctx_before[c], ctx_n[c], code);
+      /* never a sound after itself (that plays as a Repeat copy): HE in place of SE before SE */
+      int before[2] = {ctx_before[c][0], ctx_before[c][1]};
+      if (ctx_n[c] == 1 && before[0] == code)
+        before[0] = 183;
+      sj_chip *x = in_context(before, ctx_n[c], code);
       printf("%s\n \"%s_%d\": {\"plan\": ", code > 128 || c > 1 ? "," : "", ctx_name[c], code);
       plan_out(x);
       printf("}");

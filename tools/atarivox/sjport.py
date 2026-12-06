@@ -82,6 +82,39 @@ def sin2pi(x):
     return math.sin(2.0 * math.pi * x)
 
 
+FIELDS = ('kind ms f1 f2 f3 a1 a2 a3 nf nw na cp lv cb ob og cl rl wf rr tc th ba bl aa hp nd gh gm '
+          'pa pt pf pd pp').split()
+KINDS = {'K_VOWEL': 0, 'K_GLIDE': 1, 'K_NASAL': 2, 'K_VFRIC': 3, 'K_FRIC': 4, 'K_STOP': 5, 'K_VSTOP': 6, 'K_AFFR': 7}
+# the reference's stop constants (speakjet.c)
+CLOSURE, JOIN_CLOSURE, FRIC_RAMP = 30.0, 45.0, 3.0
+NASAL_BAR, NASAL_FADE, NASAL_CLOSURE, NASAL_RAMP, NASAL_RAMP_FROM = 0.15848931924611134, 0.6513, 38.0, 10.0, 0.316228
+BAR_UP, ABAR_UP = 0.12, 0.05
+BAR_NF, BAR_NW, BAR_NA = 1000.0, 800.0, 4.0
+LBAR_NF, LBAR_NW, LBAR_NA = 1800.0, 1400.0, 6.0
+BO_PRE, BO_PRE_F1, BO_PRE_GAP = 9.0, 0.15, 2.0
+HZ_STEP, MS_STEP = 16, 5
+
+
+def load_tables():
+    """The reference's allophone table and allog (a voiced stop's release formants), from its source."""
+    import re
+    path = os.path.join(HERE, 'speakjet_ref', 'src', 'speakjet_tables.c')
+    if not os.path.exists(path):
+        import subprocess
+        subprocess.run([os.path.join(HERE, 'speakjet_ref', 'build.sh')], check=True, stdout=subprocess.DEVNULL)
+    t = open(path).read()
+    body = t[t.index('allophones[72] = {'):]
+    rows = re.findall(r'\{(K_[A-Z]+),([^}]*)\}', body[:body.index('};')])
+    allo = []
+    for k, rest in rows:
+        v = [KINDS[k]] + [int(x) for x in rest.split(',') if x.strip()]
+        allo.append(dict(zip(FIELDS, v)))
+    assert len(allo) == 72
+    g = re.search(r'allog\[\d+\]\[4\] = \{(.*?)\};', t).group(1)
+    allog = {int(a): (int(b), int(c), int(d)) for a, b, c, d in re.findall(r'\{(\d+), (\d+), (\d+), (\d+)\}', g)}
+    return allo, allog
+
+
 def load_plans():
     path = os.path.join(HERE, 'sj_plans.json')
     if not os.path.exists(path):
@@ -101,6 +134,7 @@ def lerp(a, b, t):
 class Port:
     def __init__(self, plans):
         self.plans = plans
+        self.allo, self.allog = load_tables()
         self.volume, self.speed, self.pitch, self.bend = 96, 114, 88, 5
         self.fast = self.slow = False
         self.rnd = 0x12345678
@@ -203,6 +237,116 @@ class Port:
         return 10 ** (d / 20.0)
 
     # ------------------------------------------------------------ plans at run time
+    def allo_frame(self, i, second=False):
+        """The reference's allo_frame: allophone i's target (second: a voiced stop's release end, or a glide's)."""
+        a = self.allo[i]
+        if a['kind'] == K_GLIDE:
+            return self.allo_frame(a['f2'] if second else a['f1'])
+        bh = self.bend_hz()
+        g = self.allog.get(i) if second else None
+        fs = g if g else (a['f1'], a['f2'], a['f3'])
+        bent = lambda hz: hz + bh if hz > 0 else 0.0
+        return {'f': [bent(x * HZ_STEP) for x in fs] + [0.0, 0.0], 'a': [a['a1'], a['a2'], a['a3'], 0.0, 0.0],
+                'lv': 10 ** (a['lv'] / 40.0), 'nf': a['nf'] * HZ_STEP, 'nw': a['nw'] * HZ_STEP, 'na': a['na']}
+
+    def build_stop(self, code, nxt, prm):
+        """A stop as the reference's add_stop builds it: the closure (its length from the sound before, Speed and the
+        rules 1-7), then the release from the table."""
+        i = code - 128
+        a = self.allo[i]
+        silent = {'f': [0.0] * NTONE, 'a': [0.0] * NTONE, 'lv': 1.0, 'nf': 0.0, 'nw': 0.0, 'na': 0.0}
+        # where the voice is (the reference's from_frame): the last frame if it was voiced; after a hiss, or from
+        # silence, nothing
+        frm = frame_copy(self.last) if (self.joined and self.last is not None and sum(self.last['a'][:3]) > 0) else frame_copy(silent)
+        voiced_from = sum(frm['a'][:3]) + frm['na'] > 0
+        tgt = self.allo_frame(i)
+        t2 = self.allo_frame(i, True)
+        # the release: the table's length, Speed below 114 only, a voiced stop's Slow
+        ms = a['ms'] * MS_STEP * (SLOW if (a['kind'] == K_VSTOP and self.slow) else 1.0)
+        rel = ticks(ms * (1.0 if self.speed > 114 else self.speed_factor(False)))
+        gone = frame_copy(silent)
+        if a['kind'] == K_VSTOP:
+            gone = {'f': [tgt['f'][0], tgt['f'][1], tgt['f'][2], 0.0, 0.0],
+                    'a': [tgt['a'][0], tgt['a'][1] * BAR_UP, tgt['a'][2] * BAR_UP, 0.0, 0.0],
+                    'lv': tgt['lv'] * 10 ** (a['bl'] / 40.0), 'nf': 0.0, 'nw': 0.0, 'na': 0.0}
+            if 46 <= i <= 49:
+                gone['a'][1], gone['a'][2] = tgt['a'][1] * ABAR_UP, tgt['a'][2] * ABAR_UP
+                gone['nf'], gone['nw'], gone['na'] = BAR_NF, BAR_NW, BAR_NA
+            if i in (42, 43):
+                gone['a'][1] = gone['a'][2] = 0.0
+                gone['nf'], gone['nw'], gone['na'] = LBAR_NF, LBAR_NW, LBAR_NA
+        bar = frm if not (a['kind'] == K_VSTOP and not voiced_from) else gone
+        clms = a['cl'] if a['cl'] else CLOSURE
+        if a['kind'] == K_VSTOP and not voiced_from and nxt is not None and not self.slow_next and not self.slow and clms > 30.0:
+            clms = 30.0                                                     # rule 1
+        if voiced_from and clms < JOIN_CLOSURE:
+            clms = JOIN_CLOSURE
+        if a['kind'] == K_VSTOP and voiced_from and i == 47:
+            clms += 13.0                                                    # rule 2
+        if a['kind'] == K_STOP and self.after_pause:
+            clms += 15.0                                                    # rule 3
+        last_nasal = 140 <= self.prev_code <= 144
+        if i in (66, 67) and last_nasal and voiced_from:
+            clms += 15.0                                                    # rule 4
+        if a['kind'] == K_STOP and self.slow and voiced_from and (nxt is None or i != 63):
+            clms += 20.0                                                    # rule 5
+        nasal_join = a['kind'] == K_VSTOP and last_nasal and voiced_from
+        if nasal_join:
+            clms = NASAL_CLOSURE
+            if i in (46, 47, 50, 51) and not self.slow:
+                clms += 10.0                                                # rule 6
+            if self.prev_code == 143:
+                clms += 40.0                                                # rule 7
+            if self.slow:
+                clms *= SLOW
+        closure = ticks(clms * self.speed_factor(False))
+        segs = []
+
+        def seg(n, fa, fb, v):
+            if n > 0:
+                segs.append({'ticks': n, 'voiced': 1 if v else 0, 'gate': 0, 'flags': 0, 'pa': 0, 'pb': 0, 'lr': 0,
+                             'from': frame_copy(fa), 'to': frame_copy(fb)})
+        if i == 43 and not voiced_from:                                     # BO from silence: an event before its bar
+            ev = frame_copy(gone)
+            ev['a'][0] = gone['a'][0] * BO_PRE_F1
+            seg(ticks(BO_PRE), ev, ev, True)
+            seg(ticks(BO_PRE_GAP), silent, silent, False)
+        if nasal_join:
+            quiet = frame_copy(gone)
+            quiet['lv'] = gone['lv'] * NASAL_BAR
+            quiet['a'][0] *= 0.3
+            quiet['a'][1] *= 2.5
+            quiet['a'][2] *= 2.5
+            quiet['f'][1] = bar['f'][1] * 0.92
+            quiet['f'][2] = bar['f'][2] * 0.82
+            fade = int(closure * NASAL_FADE)
+            seg(fade, bar, quiet, True)
+            seg(closure - fade, quiet, quiet, True)
+        elif a['kind'] == K_STOP and sum(bar['a'][:3]) + bar['na'] > 0 and closure > ticks(10.0) + 1:
+            seg(ticks(10.0), bar, gone, sum(bar['a'][:3]) > 0)
+            seg(closure - ticks(10.0), gone, gone, False)
+        else:
+            seg(closure, bar, gone, a['kind'] == K_VSTOP or sum(bar['a'][:3]) > 0)
+        nasal_ramp = False
+        if nasal_join and rel > ticks(NASAL_RAMP) + 1:
+            low = frame_copy(tgt)
+            low['lv'] = tgt['lv'] * NASAL_RAMP_FROM
+            seg(ticks(NASAL_RAMP), low, tgt, True)
+            seg(rel - ticks(NASAL_RAMP), tgt, t2, True)
+            nasal_ramp = True
+        else:
+            seg(rel, tgt, t2, a['kind'] == K_VSTOP)
+        prm['onset'] = 0 if nasal_ramp else ticks(a['ob'])
+        prm['onset_from'] = sum(g['ticks'] for g in segs[:-1])
+        prm['release_gain'] = 10 ** (a['rl'] / 40.0) if a['rl'] and prm['onset_from'] > 0 else 1.0
+        if a['kind'] == K_VSTOP and not voiced_from:
+            prm['attack'] = ticks(FRIC_RAMP)
+        if prm['onset'] > 0:
+            prm['attack'] = 0
+        if a['kind'] == K_VSTOP and a['ba'] and not voiced_from:
+            prm['attack'] = ticks(a['ba'])
+        return segs
+
     def first_frame(self, code):
         """The frame a sound starts on (a glide's: its first allophone's)."""
         return self.plans[str(code)]['plan']['segments'][0]['to']
@@ -232,8 +376,12 @@ class Port:
         plan_ticks = [g['ticks'] for g in p['segments']]
         T0 = sum(plan_ticks)
         T1 = max(1, int(T0 * lf + 0.5))
+        # rule 8: a vowel or glide above Pitch 88 runs longer, 16 % at 150, linear in Pitch
+        if not effect and kind in (K_VOWEL, K_GLIDE) and self.pitch > 88:
+            T1 = int(T1 * (1.0 + 0.16 * (self.pitch - 88) / 62.0) + 0.5)
         new = [max(1, int(t * lf + 0.5)) for t in plan_ticks]
         if not effect and not copy and ctx is None and len(plan_ticks) >= 2 and T1 != T0:
+            new = [max(1, int(t * T1 / T0 + 0.5)) for t in plan_ticks]
             tr0 = plan_ticks[0]
             if kind == K_GLIDE and len(plan_ticks) == 4:
                 # the glide holds its first frame for a share of the sound (the transition inside it) and moves over another
@@ -256,6 +404,10 @@ class Port:
                             fr['f'][k] += bh
             segs.append(g)
         prm = dict(p)
+        if not effect and not copy and kind in (K_STOP, K_VSTOP):
+            prm = dict(s['plan'])
+            segs = self.build_stop(code, nxt, prm)
+            ctx = 'stop'
         # joined to the sound before: it starts from where the voice is, without its attack
         if self.joined and not effect:
             prm['attack'] = 0
