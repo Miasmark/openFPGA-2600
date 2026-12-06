@@ -477,9 +477,27 @@ heaviest effect about 240, the AtariVox's low pass about 12 a tick; the
 planner takes the rest. A sample that runs past a tick is fine (the tick is
 latched); only a tick raised while one is pending is lost.
 
-**Next: the engine.** The program (`voxprog.py`) and ROM (`vox_rom.py`) are
-rewritten to `sjport.py`, checked against it sample by sample in the
-emulator as the first engine was against `sjsynth.py`, then the RTL against
+**The data ROM and the planner in integers: `tools/atarivox/vox_rom2.py`,
+`tools/atarivox/sjeng.py`.** The plans become data: 544 distinct frames
+(a speech frame ten 20-bit words, an effect's fourteen), 135 parameter
+blocks (a mask, then the parameters that aren't zero), each sound's plan
+and its context plans (only the nasals' and fricatives', the only ones that
+differ from the solo plan), the Repeat copies, the allophone table, and the
+tables the planner and synthesizer read (sine, envelope, reciprocals,
+Speed's laws, ERB on 16 Hz steps, levels in 1/40 dB steps, Bend, rule 8's
+Pitch factor): 19,228 of 20,480 words. `sjeng.py` plans from that image
+alone, in the engine's operations (lengths by the multiply, milliseconds
+Q12 to ticks by one multiply, rounding as the engine will), and plays
+through sjfx.py's synthesizer. Against sjport.py's planner over 288
+settings of Speed, Pitch, Bend, Fast and Slow on every item, 849 of 88,308
+sounds differ, each by one tick; the renders score 0.00 dB against
+sjfx.py's (`score_vs_ref.py --against fx eng`), and against the reference
+1.46 / 1.51 / 1.15 dB (allophones, effects, phrases), the noise floor
+above plus the integers' cost.
+
+**Next: the engine.** The program (`voxprog.py`) is rewritten to
+`sjeng.py` over `vox_rom2.py`'s image, checked against it sample by sample
+in the emulator as the first engine was against `sjsynth.py`, then the RTL against
 the emulator (`sim/atarivox/run.sh`). Expected changes to the hardware:
 
 - the tick: 16,052 Hz (two per chip sample at 8,026 Hz), from 16,384;
@@ -495,7 +513,10 @@ the emulator (`sim/atarivox/run.sh`). Expected changes to the hardware:
 ## Tools
 
 - `tools/atarivox/score_vs_ref.py RENDERER...` (engine, sjsynth, port,
-  ref:MASK): the scores above; `tools/atarivox/sjport.py OUT.wav CODES...`
+  portx, fx, eng, ref:MASK, seed:N; `--against R` scores against another
+  renderer): the scores above; `tools/atarivox/vox_rom2.py` prints the data
+  ROM's layout; `tools/atarivox/sjeng.py [--trace] OUT.wav CODES...` renders
+  through the engine's specification at 16,052 Hz; `tools/atarivox/sjport.py OUT.wav CODES...`
   (`--trace`: each sound's plan as played); `speakjet_ref/build/dump_plans
   CODES...`: the reference's plans for the same phrase, to compare.
 - `tools/atarivox/sjhw.py OUT.wav CODES...` or `--log tb.log`: the same
