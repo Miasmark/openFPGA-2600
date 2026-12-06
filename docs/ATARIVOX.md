@@ -437,6 +437,31 @@ compute, in Python, as `sjsynth.py` was for the first engine:
 | The reference without its 35 special rules | 0.32 | 0.02 | 2.29 | 39 |
 | **`sjport.py`** | **0.16** | **0.01** | **0.81** | **4** |
 
+**The engine's arithmetic: `tools/atarivox/sjfx.py`.** The same model with
+the per-sample synthesizer in integers, as the engine will compute it: the
+operations voxeng.py has (32-bit adds, the 27 x 27 multiply shifted by 0,
+7, 12 or 16, the half-sine table), divisions once a segment or a voice
+period, frequencies in Hz Q12 turned into 32-bit phase steps, levels Q20
+while they glide, the noise filters' coefficients Q16, and the AtariVox's
+low pass run every engine tick (16,052 Hz) on the held chip sample. Two
+findings:
+
+- *The noise source.* The first engine's 16-bit LFSR, read as a word, gives
+  each sample as the one before shifted by a bit: nothing like white noise.
+  The new engine needs a better one; sjfx.py uses a 32-bit xorshift (13, 17,
+  5), stepped once a read, a few dozen LUTs in the RTL.
+- *What a different random sequence alone costs.* The measure compares
+  renders block by block, so two hisses with the same spectrum and different
+  noise still differ: the reference against itself with another seed scores
+  1.18 dB on the allophones, 1.33 on the effects and 0.68 on the phrases
+  (`score_vs_ref.py seed:N`). The port (sjport.py) uses the reference's own
+  sequence, so its figures above sit under that floor.
+
+What the integers cost, sjfx.py against sjport.py with the same noise
+source (`score_vs_ref.py --against portx fx`): allophones 0.38 dB, effects
+0.53, phrases 0.28; against the reference: 1.47, 1.47, 1.15 (the floor
+above plus that).
+
 **Next: the engine.** The program (`voxprog.py`) and ROM (`vox_rom.py`) are
 rewritten to `sjport.py`, checked against it sample by sample in the
 emulator as the first engine was against `sjsynth.py`, then the RTL against

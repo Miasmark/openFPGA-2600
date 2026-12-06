@@ -7,8 +7,12 @@ Davie's library, measured from two real AtariVoxes).
 RENDERER is one of
     engine      the engine's program in the emulator (sjhw.py), as the FPGA plays it
     sjsynth     the Python model the engine was built from (sjsynth.py)
-    port        the port of the reference's model (sjport.py), when it exists
+    port        the port of the reference's model (sjport.py)
+    portx       sjport.py with the engine's noise source (sjfx.py's xorshift)
+    fx          the port in the engine's integer arithmetic (sjfx.py)
     ref:MASK    the reference with its audit rules in MASK (decimal) turned off
+    seed:N      the reference with another noise seed: what a different random
+                sequence alone scores (the measure's floor for hiss and noise)
 Each is scored on the same items: the 72 allophones and 55 effects alone,
 and phrases (the test cartridge's, sim/vox_test.py, and the reference's own
 sample phrases).
@@ -94,6 +98,9 @@ def render(who, name, codes):
     env = {**os.environ, 'SJ_OUTPUT': 'atarivox'}
     if who == 'ref':
         subprocess.run([os.path.join(REF, 'sjwav'), '-o', path] + args, env=env, **q)
+    elif who.startswith('seed:'):
+        # the reference with another noise seed: the measure's own floor for a different random sequence
+        subprocess.run([os.path.join(REF, 'sjwav'), '-o', path] + args, env={**env, 'SJ_SEED': who[5:]}, **q)
     elif who.startswith('ref:'):
         subprocess.run([os.path.join(REF, 'sjwav_audit'), '-o', path] + args, env={**env, 'SJ_AUDIT_OFF': who[4:]}, **q)
     elif who == 'engine':
@@ -102,6 +109,11 @@ def render(who, name, codes):
         subprocess.run([sys.executable, os.path.join(HERE, 'sjsynth.py'), path] + args, **q)
     elif who == 'port':
         subprocess.run([sys.executable, os.path.join(HERE, 'sjport.py'), path] + args, **q)
+    elif who == 'portx':
+        subprocess.run([sys.executable, os.path.join(HERE, 'sjport.py'), path] + args,
+                       env={**os.environ, 'SJ_NOISE': 'xorshift'}, **q)
+    elif who == 'fx':
+        subprocess.run([sys.executable, os.path.join(HERE, 'sjfx.py'), path] + args, **q)
     else:
         raise SystemExit('unknown renderer ' + who)
     return path
@@ -153,6 +165,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--set', default='allo,fx,phrase')
     ap.add_argument('--json')
+    ap.add_argument('--against', default='ref', help='score against this renderer instead of the reference '
+                    '(fx --against portx: what the integers cost, the noise sample for sample the same)')
     ap.add_argument('who', nargs='+')
     a = ap.parse_args()
     if not os.path.exists(os.path.join(REF, 'sjwav_audit')):
@@ -161,7 +175,7 @@ def main():
     res = {}
     for who in a.who:
         for kind, name, codes in items(sets):
-            d, t = score(render('ref', name, codes), render(who, name, codes))
+            d, t = score(render(a.against, name, codes), render(who, name, codes))
             res.setdefault(who, []).append({'set': kind, 'item': name, 'db': round(d, 3), 'len_ms': int(t)})
     print('%-14s %-7s %4s %9s %9s %12s' % ('renderer', 'set', 'n', 'mean dB', 'median', 'len err ms'))
     for who, r in res.items():

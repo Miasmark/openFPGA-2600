@@ -64,6 +64,7 @@ FX_VOICED, FX_EXP, FX_DECAY, FX_BUMP, FX_EXPDECAY, FX_NSWEEP, FX_PULSED, FX_FADE
 FX_ALL, FX_WANDER, FX_SHAPE, FX_SINE, FX_TRI, FX_SQUARE = 256, 512, 3072, 1024, 2048, 3072
 FX_ONE, FX_BUZZ, FX_SMOOTH = 4096, 8192, 16384
 NTONE = 5
+XORSHIFT = os.environ.get('SJ_NOISE') == 'xorshift'
 JOIN_A, JOIN_K, JOIN_W1 = 64.0, 7.5, 0.6
 # alloj: a few allophones' own join terms, ms (index, term + 128)
 ALLOJ = {1: 144 - 128, 4: 140 - 128, 8: 127 - 128, 9: 119 - 128, 20: 112 - 128}   # IH AY AW OW RR
@@ -138,6 +139,7 @@ class Port:
         self.volume, self.speed, self.pitch, self.bend = 96, 114, 88, 5
         self.fast = self.slow = False
         self.rnd = 0x12345678
+        self.rng = 0x2545F491
         self.rnj = 0x9E3779B9
         self.last = None            # the frame the voice is at
         self.last_voiced = False    # the last sound ended voiced
@@ -175,6 +177,14 @@ class Port:
 
     # ------------------------------------------------------------ random
     def r(self):
+        if XORSHIFT:
+            # the engine's noise source (sjfx.py): for comparing the integer model with this one sample by sample
+            x = self.rng
+            x ^= (x << 13) & 0xFFFFFFFF
+            x ^= x >> 17
+            x ^= (x << 5) & 0xFFFFFFFF
+            self.rng = x
+            return ((x >> 16) - 32768) / 65536.0
         self.rnd = (self.rnd * 1664525 + 1013904223) & 0xFFFFFFFF
         return (self.rnd >> 8) * (1.0 / 16777216.0) - 0.5
 
