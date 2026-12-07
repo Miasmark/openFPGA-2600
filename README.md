@@ -98,10 +98,12 @@ exception (see *Verification*).
   the mix (Off, Quiet, Normal, Loud: x4, x8 and x16; Normal is the default,
   about level with the game's sound). With the voice on, port 2's DOWN also
   reads the AtariVox's "buffer half full" line, as on the real device. The
-  SpeakJet's sound tables are not published, so the voice is openFPGA-7800's
-  own speech engine, built from recordings of the real chip
-  ([docs/ATARIVOX.md](docs/ATARIVOX.md)). It reads the same codes, at the
-  same lengths, pitches and speeds; the timbre is an approximation.
+  SpeakJet's sound tables are not published; the voice is a speech engine
+  of this core's that plays Andrew Davie's SpeakJet model, measured from two
+  real AtariVoxes (https://github.com/andrew-davie/SpeakJet, MIT), to within
+  the measure's noise floor of it ([docs/ATARIVOX.md](docs/ATARIVOX.md)): the
+  same codes, lengths, pitches and speeds, the way sounds run into each
+  other in a phrase, and serial control as the library has it.
 - **FA2 saves** (Star Castle Arcade's high scores): the 256 bytes an FA2
   cartridge keeps in its flash go in **one shared file**, `fa2.sav`. A new
   file starts blank ($FF), as an erased flash. Every FA2 game shares it, so

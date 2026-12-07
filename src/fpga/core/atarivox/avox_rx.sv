@@ -31,8 +31,8 @@
 // Save states (docs/SAVESTATE.md): every register but the FIFO's read
 // register is in the scan chain (ss_si in, ss_so out): {sync, cnt, bitn, sh,
 // got, got_byte}, {abort_set, ready_set, clear_set, power_set, vol_set, scp,
-// esc, arg, hold, mt0, ma7, sval, vol}, {wp, rp, count}; 79 bits. A save waits for `idle` (no byte coming in, none held, the FIFO
-// empty), so the FIFO's contents and read register need not be saved. While
+// esc, arg, hold, mt0, ma7, sval, vol}, {wp, rp, count}; 79 bits. A save
+// waits for `idle` (no byte coming in, none held, the FIFO empty), so the FIFO's contents and read register need not be saved. While
 // ss_en is high the registers shift; while ss_frz is high they hold, and
 // the FIFO takes no write.
 //

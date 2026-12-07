@@ -7,7 +7,7 @@
 // the DOWN pin and is low while the buffer is half full.
 //
 // Save states (docs/SAVESTATE.md): the scan chain runs through div, avox_rx
-// and avox_engine (ss_si to ss_so, 571 bits); the engine's register file
+// and avox_engine (ss_si to ss_so, 600 bits); the engine's register file
 // through its state port (ss_ram). `quiet`: nothing coming in or waiting,
 // and the voice silent (the engine's sample 0) for 4,096 ticks (0.26 s).
 //
