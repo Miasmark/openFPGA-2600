@@ -473,7 +473,8 @@ of 5,120 program words, 682 of the 768 data words a save state keeps. (The
 program ROM has 5,120 words, not 8,192: the core used 290 of the device's
 308 M10K blocks, and a 42-bit word takes 21 blocks per 4,096 words. It is
 two ROMs, 4,096 and 1,024 words, 21 and 5 blocks: as one 5,120-word ROM
-Quartus took 39 and filled the device.)
+Quartus took 39 and filled the device; as two the build
+uses 295 of 308.)
 
 How it runs: the planner reads codes and writes each sound into one of two
 record buffers once the sound playing has 120 samples left; at every
