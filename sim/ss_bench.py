@@ -358,7 +358,7 @@ class Bench:
         bads = {}
         b = bytearray(blob); b[100] ^= 0x10; bads["payload"] = b
         b = bytearray(blob); put(b, SS.H["crc"], w(SS.H["crc"]) ^ 1); bads["hdrcrc"] = b
-        b = bytearray(blob); put(b, SS.H["version"], 2); bads["version"] = b
+        b = bytearray(blob); put(b, SS.H["version"], SS.VERSION + 1); bads["version"] = b
         b = bytearray(blob); put(b, SS.H["chain_sig"], w(SS.H["chain_sig"]) ^ 0x100); bads["chainsig"] = b
         b = bytearray(blob); put(b, 14, 1); bads["reserved"] = b
         b = bytearray(blob); put(b, SS.W_GAP + 5, 0x55); fixcrc(b); bads["gap"] = b

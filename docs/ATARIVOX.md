@@ -307,59 +307,20 @@ The first engine (1.1.0: `voxprog.py`, `vox_rom.py`, `sjsynth.py`'s
 model) is in the repository's history; this one plays Andrew Davie's
 measured model (below, "The port").
 
-**Checks.**
-
-- **The program against the model** (`sjhw.py` against `sjsynth.py`): on
-  Juno First's title, "Foolish human" and the test cartridge's eight
-  phrases (all 72 allophones, all effects, pitch, speed and bend steps), the
-  same lengths to within 10 ms, loudness envelopes matching, and spectral
-  frame correlation 0.93-0.97.
-- **The RTL against the program** (`sim/atarivox/run.sh`): bytes sent over
-  the serial line as a game sends them; every output sample equal, at the
-  same clock, to the emulator's. A title-like phrase, the allophones, the
-  effects, the speed and bend steps and a serial-control sequence (clear
-  before each phrase, a phrase cut off, "Ready"): about 357,000 samples,
-  no difference, no tick missed. The title-like phrase was Juno First's,
-  copied from the game; since 1.1.0 it is our own,
-  `sim/atarivox/make_phrase.py` (the same kinds of codes: volume, speed,
-  pitch and bend set and changed, a pitch staircase up and one down across
-  allophones, pauses 0 and 2; 75 bytes, 48,130 samples with `+ms=2000`, no
-  difference), and the copy is gone from the repository.
-- **On its own in Quartus** (5CEBA4F23C8): 420 ALMs, 17 M10K, 1 DSP, +55 ns
-  of setup slack at clk_sys.
-- **In the whole core** (`tb_load +voxlog +voxpcm +sk_on`, DARIA in):
-  - **Juno First (retail):** a press of fire at 6 s starts a game, and it
-    sends its title phrase and "wave one" as before. The voice plays them
-    from the core (6.25-7.81 s, 8.74-9.40 s), and the emulator, given the
-    game's own byte timing, gives the same loudness frame by frame.
-  - **Stratovox (retail, DPC+, under DARIA):** at 6.37 s, as play starts,
-    it sends `\0RVX`; the voice clears and says the built-in "Ready" from
-    6.48 s, 0.32 s at 68.8 Hz (the real chip's: 0.37 s at a flat 69 Hz).
-- **The full build** (2.2.1 with DARIA and the AtariVox, seed 2): 15,839
-  ALMs (86%; DARIA's verified tree without the voice: 15,625 on seed 2),
-  212 M10K, 13 DSP. The tightest path is DARIA's guard pair (6 ns). On
-  the first AtariVox build (15,880 ALMs) seeds 1, 2 and 3 gave +0.391,
-  -0.162 and +0.067 ns there, so the qsf used seed 1. With the voice made
-  louder (a few ALMs in the mix) they gave +0.084, +0.193 and -0.262 ns,
-  so it uses seed 2 (clk_arm +1.474, clk_sdram +2.345, worst hold +0.082).
-
-**Differences from `sjsynth.py`,** all small:
-
-- The output low-pass runs at 16,384 Hz on the held 8,192 Hz samples, as
-  the board's analog filter does on the chip's PWM. This takes off more of
-  the images above 4 kHz.
-- A repeat (`26, X`) plays the code X times back to back. The model also
-  added a 10 ms fade after each one.
-- When the buffer and the queued sound run out, the voice fades out over
-  10 ms (the model's closing pause), and starts again with the next byte.
-- The alarms' step counts are fixed from the default speed.
+**Checks.** The new engine's are below ("The engine's program", then
+Checks). The first engine's (1.1.0) on its own in Quartus were 420 ALMs,
+17 M10K and 1 DSP; in the full build with DARIA (2.2.1, seed 2), 15,839
+ALMs (86%), 212 M10K and 13 DSP, the tightest path DARIA's guard pair.
+The new engine's full build (Quartus in CI) meets timing.
 
 **Mixing.** A real AtariVox has its own audio jack. Here the voice is mixed
 into both channels: x4, x8 or x16 (*AtariVox Voice*: Quiet, Normal, Loud),
-limited to +-32,767 on top of the core's output. The voice peaks near
-+-2,000 at the chip's full volume, and a TIA channel swings 0-21,844 as a
-square wave: the first test build's x1, x2 and x4 left it hard to hear
-even on Loud (owner's hardware test), so each level moved up two steps.
+limited to +-32,767 on top of the core's output. The mix takes the engine's
+sample two bits down, which keeps the first engine's level: speech at
+volume 96 peaks near +-1,700, the effects at full volume near +-2,900.
+A TIA channel swings 0-21,844 as a square wave: the first test build's x1,
+x2 and x4 left the voice hard to hear even on Loud (owner's hardware test),
+so each level moved up two steps.
 
 ## The plan
 
