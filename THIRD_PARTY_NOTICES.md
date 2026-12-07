@@ -65,7 +65,7 @@ The bitstream contains these memory images:
 | `ooo.mif` | `src/fpga/mister/rtl/` | The MiSTer core's "unsupported cartridge" screen, shown for BUS, ELF and refused A78 images | MIT (MiSTer core) |
 | `NWARM`, `NCOOL`, `NHOT`, `PWARM`, `PCOOL`, `PHOT` `.mif` | `src/fpga/mister/rtl/palettes/` | The MiSTer 7800 core's colour palettes (Robert Tuccitto's), which the TIA's colours index | MIT (MiSTer core) |
 | `ar_stub.mif` | `src/fpga/core/` | The core's own Supercharger loader, assembled from `ar_stub.asm` | MIT (`LICENSE`) |
-| `vox_irom.mif`, `vox_drom.mif` | `src/fpga/core/atarivox/` | The AtariVox speech engine's program and tables ([docs/ATARIVOX.md](docs/ATARIVOX.md)), derived from Andrew Davie's SpeakJet library | MIT (`LICENSE`), and Andrew Davie's MIT notice (`LICENSES/SpeakJet-library-MIT.txt`) |
+| `vox_irom.mif`, `vox_irom_hi.mif`, `vox_drom.mif` | `src/fpga/core/atarivox/` | The AtariVox speech engine's program and tables ([docs/ATARIVOX.md](docs/ATARIVOX.md)), derived from Andrew Davie's SpeakJet library | MIT (`LICENSE`), and Andrew Davie's MIT notice (`LICENSES/SpeakJet-library-MIT.txt`) |
 | `build_id.mif` | `src/fpga/apf/` | The build date and ID, written at build time by `apf/build_id_gen.tcl` | Analogue's APF terms |
 
 `src/fpga/mister/rtl/mem0.mif` (the MiSTer core's "no cartridge" screen) is

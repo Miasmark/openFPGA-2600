@@ -314,9 +314,10 @@ module avox_engine (
 
 endmodule
 
-// The program ROM: 5,120 x 42 bits (voxc.py, sjhw.py --build). 5,120 rather
-// than 8,192: a 42-bit word takes 21 M10K per 4,096 words and the core has
-// few to spare; the last 1,024 words take 5.
+// The program ROM: 5,120 x 42 bits (voxc.py, sjhw.py --build), as two ROMs:
+// words 0-4,095 (vox_irom.mif, 21 M10K as 4,096 x 2) and 4,096-5,119
+// (vox_irom_hi.mif, 5 M10K as 1,024 x 10). One 5,120-word altsyncram took
+// 39 blocks, and the core has few to spare.
 module avox_irom (
 	input  logic        clk,
 	input  logic [12:0] addr,
@@ -324,21 +325,45 @@ module avox_irom (
 );
 	localparam int WORDS = 5120;
 `ifdef ALTERA_RESERVED_QIS
+	logic [41:0] q_lo, q_hi;
+	/* verilator lint_off PROCASSINIT */
+	logic        hi = 1'b0;
+	/* verilator lint_on PROCASSINIT */
+	always_ff @(posedge clk) hi <= addr[12];
+	assign q = hi ? q_hi : q_lo;
 	altsyncram #(
 		.init_file              ("core/atarivox/vox_irom.mif"),
 		.intended_device_family ("Cyclone V"),
 		.lpm_type               ("altsyncram"),
-		.numwords_a             (WORDS),
+		.numwords_a             (4096),
+		.maximum_depth          (4096),
 		.operation_mode         ("ROM"),
 		.outdata_aclr_a         ("NONE"),
 		.outdata_reg_a          ("UNREGISTERED"),
 		.ram_block_type         ("M10K"),
 		.width_a                (42),
-		.widthad_a              (13)
-	) u_rom (
-		.address_a (addr),
+		.widthad_a              (12)
+	) u_lo (
+		.address_a (addr[11:0]),
 		.clock0    (clk),
-		.q_a       (q)
+		.q_a       (q_lo)
+	);
+	altsyncram #(
+		.init_file              ("core/atarivox/vox_irom_hi.mif"),
+		.intended_device_family ("Cyclone V"),
+		.lpm_type               ("altsyncram"),
+		.numwords_a             (1024),
+		.maximum_depth          (1024),
+		.operation_mode         ("ROM"),
+		.outdata_aclr_a         ("NONE"),
+		.outdata_reg_a          ("UNREGISTERED"),
+		.ram_block_type         ("M10K"),
+		.width_a                (42),
+		.widthad_a              (10)
+	) u_hi (
+		.address_a (addr[9:0]),
+		.clock0    (clk),
+		.q_a       (q_hi)
 	);
 `else
 	logic [41:0] mem [0:WORDS-1];

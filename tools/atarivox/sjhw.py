@@ -106,7 +106,9 @@ def main():
         out = sys.argv[2]
         words, rom, labels, info = build()
         hexfile(os.path.join(out, "vox_irom.hex"), words + [0] * (voxeng.IROM_WORDS - len(words)), voxeng.IW_BITS)
-        miffile(os.path.join(out, "vox_irom.mif"), words, voxeng.IW_BITS, voxeng.IROM_WORDS)
+        # the program ROM is two ROMs in the FPGA (avox_engine.sv's avox_irom): words 0-4,095 and the rest
+        miffile(os.path.join(out, "vox_irom.mif"), words[:4096], voxeng.IW_BITS, 4096)
+        miffile(os.path.join(out, "vox_irom_hi.mif"), words[4096:], voxeng.IW_BITS, voxeng.IROM_WORDS - 4096)
         hexfile(os.path.join(out, "vox_drom.hex"), rom, 20)
         miffile(os.path.join(out, "vox_drom.mif"), rom, 20, voxeng.ROM_WORDS)
         print(info)
