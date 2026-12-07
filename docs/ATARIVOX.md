@@ -298,7 +298,7 @@ and it computes the sound.
 | Part | What |
 |---|---|
 | `avox_rx.sv` | The serial input: 8N1, a bit every 744 clk_sys; a command's value byte taken as it is; serial control mode as Andrew Davie's library has it (`\0` enters; `\` and another digit or character, or `X`, leaves; outside the mode `\` and a non-digit passes the character on; R clears the buffer and lets the sound playing finish, W powers on (buffer, voice and controls), S holds and T releases the voice, an N write to register 7 sets the volume at once, V says "Ready"; the rest is swallowed); the 64-byte buffer, with DOWN low from 32 bytes |
-| `avox_engine.sv` | 4 clocks an instruction (3.6 million a second); 128 registers and 896 words of data memory in two block RAM copies; one 27x27 multiplier (also by a 16-bit constant, `muli`); a 20,480 x 20-bit data ROM; a 4,096 x 42-bit program ROM; two 32-bit xorshift noise sources; a 16-sample output FIFO read at every tick |
+| `avox_engine.sv` | 4 clocks an instruction (3.6 million a second); 128 registers and 896 words of data memory in two block RAM copies; one 27x27 multiplier (also by a 16-bit constant, `muli`); a 20,480 x 20-bit data ROM; a 5,120 x 42-bit program ROM (13-bit program counter); two 32-bit xorshift noise sources; a 16-sample output FIFO read at every tick |
 | `atarivox.sv` | The 16,052 Hz tick (892 clk_sys, 884 on the PAL clock: two a chip sample at 8,026 Hz) and the two above; the engine's sample two bits down for the mix |
 | `tools/atarivox/voxsrc.py` | The program, in a small part of Python: the planner (codes in, each sound's plan out as a record: segments, frames, parameters) and the synthesizer (Davie's model: chip samples, the AtariVox's low pass every tick). Run as Python it is the specification |
 | `tools/atarivox/voxc.py` | Runs voxsrc.py as Python (the specification), and compiles it to the engine's instructions |
@@ -468,8 +468,11 @@ specification: 1.43 / 1.45 / 1.14 dB against the reference (allophones,
 effects, phrases), the noise floor above. `voxc.py` compiles the same
 functions to the engine's instructions: functions called from one place
 written into their callers, locals sharing registers where their lives
-don't overlap, the synthesizer's busiest state in pinned registers. 4,028
-of 4,096 program words, 658 of the 768 data words a save state keeps.
+don't overlap, the synthesizer's busiest state in pinned registers. 5,040
+of 5,120 program words, 682 of the 768 data words a save state keeps. (The
+program ROM has 5,120 words, not 8,192: the core used 290 of the device's
+308 M10K blocks, and a 42-bit word takes 21 blocks per 4,096 words, 5 for
+the last 1,024.)
 
 How it runs: the planner reads codes and writes each sound into one of two
 record buffers once the sound playing has 120 samples left; at every
@@ -485,7 +488,47 @@ phrase fed that way broke into separate sounds, 10-40 ms gaps between
 them). Serial control reaches the program as `in 0`'s flags: W stops the
 voice and resets the controls, R drops the sound planned next (the one
 playing plays on), S..T starts no record, an N write to the volume
-(`in 5`) takes effect on the sound playing. Departures from `sjeng.py` / `sjfx.py`, all in the
+(`in 5`) takes effect on the sound playing.
+
+The planner also does what the library does between particular sounds,
+none of which the per-sound plans (played alone or after a pause, a voiced
+or an unvoiced sound) can hold:
+
+- *Run-ons and overlaps:* NE or NO into GO or GE runs on 18 ms (43 before
+  a Slow, none before a Fast; the library's AUD 12); NE or NO into KE or KO
+  does not overlap (13); a sound before a slowed TT runs on 40 ms unless a
+  pause follows the TT (14); a slowed TT releases 15 ms longer into a
+  voiced sound; PO after a vowel overlaps the next voiced sound by 20 ms;
+  nothing overlaps into TH (16); TH between a voiced sound and another
+  plays 25 ms longer (11).
+- *A sound's tail:* into SE, F2 and F3 bend to ZZ's over the last 40 ms
+  (27); a vowel or glide into TT takes F2 to 1600 Hz over its last 20 ms
+  (28); GO before OW, OWRR, OWIY or OWWW releases on F2 1430 and F3
+  1920 Hz (32). These split segments and add frames in the record
+  (`split_at`, `anticipate`).
+- *A vowel's start:* after GE or NGE it is longer by 8 (6) ms per ERB of
+  F2 (9); after KE it glides from the velar locus, F1 300 and F2 2100 Hz
+  (10); after a voiced stop (not GE, GO) it starts at its own level; its
+  move from the last sound takes 5 ms per ERB from where the voice is,
+  which after a hiss or a pause under 70 ms is where the last voiced sound
+  left the formants (the library's `fhold`; SE and TT leave F1 400, F2
+  1600 Hz); after a voiced stop or a nasal its voice has no long first
+  period (22). AW fades in over 20 ms before an unvoiced sound or LE (23).
+  Reset clears the last sound and the held formants with the controls.
+- *Read ahead:* Volume or Speed straight after a sound is carried out in
+  that sound's last 30 ms (an effect that fades: at its last segment), as
+  the library's `read_ahead`: the level at once, the rest of the sound
+  rescaled by the new Speed (the segment playing from the next tick, its
+  decays at their old rate).
+
+On pairs each of these touches (`score_vs_ref.py --set join`: NE GO OW, AW Slow
+TT AW, GE OW, KE AW, ...) the distance to the reference went from 3.95 to
+1.45 dB on average and every length error to 0; six pairs (NE KE OW, NO
+KO OW, the PO pairs, EH Slow TT IY, IY TT AW) stay 2.2-4.5 dB off, each
+of their halves at its noise floor. Read-ahead items went from 1.0-4.0 dB
+(lengths up to 100 ms off) to 0.5-2.0 dB.
+
+Departures from `sjeng.py` / `sjfx.py`, all in the
 specification: the voice's place for the next sound is the last
 segment's end frame as planned (the planner runs ahead of the voice);
 glides interpolate by t (Q16, one division a segment for its reciprocal)
@@ -501,14 +544,21 @@ about 400, of 446. A segment's start takes up to about 1,600, which the
 **Checks.**
 
 - **The program against its specification** (`voxeng.py` against
-  `voxc.py`'s Python mode): all 72 allophones, 55 effects and 16 phrases,
-  bytes fed as a game sends them: every sample equal, no tick without a
-  sample, the planner never late.
+  `voxc.py`'s Python mode): all 72 allophones, 55 effects and 16 phrases
+  and the 42 join items, bytes fed as a game sends them: every sample
+  equal, no tick without a sample, the planner never late.
+- **Bytes as games send them** (`voxc.run_python(..., arrive=)`): the
+  phrases fed one byte a frame and at the serial line's speed decide every
+  join as they do fed at once, but the first sound's (its next byte has
+  not come when it starts, as in the library).
 - **The RTL against the emulator** (`sim/atarivox/run.sh`): the
-  allophones, the effects, speed and bend, serial control (aborts,
-  "Ready"), Star Raiders' opening (`+ms=4000`: it pauses 2 s) and the
-  title-like phrase: about 580,000 samples, every one equal at the same
-  clock, no tick missed.
+  allophones, the effects, speed and bend, serial control (`scp.txt`;
+  `serial2.txt`: Pitch 92, code 27, Reset between sounds, `\V`, a volume
+  written, hold, R in a phrase, W, a 92 after each command with a value),
+  Star Raiders' opening (`+ms=4000`: it pauses 2 s), the title-like phrase
+  and the join items (`joins.txt`): every sample equal at the same clock,
+  no tick missed, and the receiver's bytes and serial control equal to
+  `vox_check.py`'s model of the library's.
 
 ## Tools
 

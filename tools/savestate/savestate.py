@@ -75,7 +75,7 @@ HAND = [
     ("virtual_axis5", 245, "slot, per axis {pos16, vel, analog_on, rest, rest_valid}, axes 0-1 phase"),
     ("lightgun", None, "(generated: lightgun.sv)"),
     ("EEPROM_24LC0X", None, "(generated: EEPROM_24LC256.sv, the SaveKey's bus state)"),
-    ("atarivox", 597, "div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, clear_set, power_set, vol_set, scp, esc, arg, hold, mt0, ma7, sval, vol}, {wp, rp, count}; avox_engine's 461 bits (with its 16-sample output FIFO) and its RAMs' 47 address bits"),
+    ("atarivox", 600, "div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, clear_set, power_set, vol_set, scp, esc, arg, hold, mt0, ma7, sval, vol}, {wp, rp, count}; avox_engine's 463 bits (with its 16-sample output FIFO) and its RAMs' 48 address bits"),
     ("atari2600_pocket", 15, "{ms_div, ms_tick}: the virtual axes' 1 kHz tick"),
 ]
 

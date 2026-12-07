@@ -6,7 +6,7 @@ The engine is a small processor built for the job, so that the FPGA spends
 block RAM and a multiplier rather than logic: 128 registers of 32 bits (r0
 reads 0) with 896 more words of data memory in the same block RAM, one
 27 x 27 multiplier, a 20,480 x 20-bit data ROM (the sine table, the tables
-and the sounds' plans, vox_rom2.py) and a 4,096 x 42-bit instruction ROM.
+and the sounds' plans, vox_rom2.py) and a 5,120 x 42-bit instruction ROM (a 13-bit program counter).
 Every instruction takes 4 clk_sys cycles. One program (voxsrc.py, compiled
 by voxc.py) does both jobs: it plans each sound and computes the samples.
 
@@ -56,7 +56,8 @@ SHIFTS = [0, 7, 12, 16]
 M32 = 0xFFFFFFFF
 CLK_PER_INSTR = 4
 ROM_WORDS = 20480
-IROM_WORDS = 4096
+IROM_WORDS = 5120                  # the program ROM (avox_irom); the program counter has 13 bits
+PC_MASK = 8191
 MEM_WORDS = 1024
 NREGS = 128
 IW_BITS = 42
@@ -358,7 +359,7 @@ class Engine:
             res = self.pc + 1
             npc = imm
         elif op == "jr":
-            npc = a & (IROM_WORDS - 1)
+            npc = a & PC_MASK
         elif op == "in":
             if imm == 0:
                 res = ((1 if len(self.ofifo) <= OUT_DEPTH - 2 else 0) | (self.power << 1) | (self.abort << 2) |
@@ -405,7 +406,7 @@ class Engine:
             for c in self._ticks(last, last):
                 self._tick(c)
         self._advance(last)
-        self.pc = npc & (IROM_WORDS - 1)
+        self.pc = npc & PC_MASK
         self.clk += CLK_PER_INSTR
         self.icount += 1
 

@@ -18,7 +18,7 @@
 // says it has room for two.
 //
 // Save states (docs/SAVESTATE.md): every register is in the scan chain
-// (ss_si in, ss_so out), 508 bits: {st, pc, res, maddr, b_hold, npc,
+// (ss_si in, ss_so out), 511 bits: {st, pc, res, maddr, b_hold, npc,
 // f_abort, f_ready, f_clear, f_power, f_vol, hold_r, rng, rng2, peek_r}, the output FIFO's 16 words, {owp,
 // orp, ocnt, sample} and the three RAMs' read addresses of the last clock
 // the engine ran (a_irom, a_drom, a_rfa, a_rfb). While frozen (ss_en or
@@ -71,9 +71,9 @@ module avox_engine (
 
 	/* verilator lint_off PROCASSINIT */  // power-up values (DEVELOPING.md, "Power-up values")
 	logic  [1:0] st = 2'd0;
-	logic [11:0] pc = 12'd0;
+	logic [12:0] pc = 13'd0;
 	// the RAMs' read addresses of the last clock the engine ran
-	logic [11:0] a_irom = 12'd0;
+	logic [12:0] a_irom = 13'd0;
 	logic [14:0] a_drom = 15'd0;
 	logic  [9:0] a_rfa = 10'd0, a_rfb = 10'd0;
 	/* verilator lint_on PROCASSINIT */
@@ -81,17 +81,10 @@ module avox_engine (
 
 	// ---------------------------------------------------------------- ROMs
 	logic [41:0] ir;
-	cache_ram #(
-		.ADDR_WIDTH    (12),
-		.DATA_WIDTH    (42),
-		.MEM_INIT_FILE ("core/atarivox/vox_irom.mif"),
-		.SIM_INIT_FILE ("rtl/vox_irom.hex")
-	) irom (
-		.clk_i   (clk),
-		.addr_i  (ss_hold ? a_irom : pc),
-		.wren_i  (1'b0),
-		.wdata_i (42'd0),
-		.q_o     (ir)
+	avox_irom irom (
+		.clk  (clk),
+		.addr (ss_hold ? a_irom : pc),
+		.q    (ir)
 	);
 
 	wire  [4:0] op   = ir[41:37];
@@ -162,7 +155,7 @@ module avox_engine (
 			             default: alu = prod[47:16];
 			         endcase
 			OP_HI12: alu = {20'd0, ra[31:20]};
-			OP_JAL:  alu = {20'd0, pc + 12'd1};
+			OP_JAL:  alu = {19'd0, pc + 13'd1};
 			OP_OUT:  alu = ra;
 			default: alu = 32'd0;
 		endcase
@@ -185,7 +178,7 @@ module avox_engine (
 	end
 
 	logic [31:0] res;
-	logic [11:0] npc;
+	logic [12:0] npc;
 	logic [31:0] b_hold;               // stm data
 
 	// ---------------------------------------------------------------- I/O
@@ -269,7 +262,7 @@ module avox_engine (
 		a_rfb  <= rfb_addr;
 		if (reset) begin
 			st      <= 2'd0;
-			pc      <= 12'd0;
+			pc      <= 13'd0;
 			f_abort <= 1'b0;
 			f_ready <= 1'b0;
 			f_clear <= 1'b0;
@@ -289,7 +282,7 @@ module avox_engine (
 				res    <= alu;
 				maddr  <= a_plus_imm[9:0];
 				b_hold <= rb;
-				npc    <= (op == OP_JR) ? ra[11:0] : take ? imm[11:0] : pc + 12'd1;
+				npc    <= (op == OP_JR) ? ra[12:0] : take ? imm[12:0] : pc + 13'd1;
 			end
 			if (st == 2'd3) begin
 				pc <= npc;
@@ -318,6 +311,40 @@ module avox_engine (
 	end
 
 	assign ss_so = a_rfb[0];
+
+endmodule
+
+// The program ROM: 5,120 x 42 bits (voxc.py, sjhw.py --build). 5,120 rather
+// than 8,192: a 42-bit word takes 21 M10K per 4,096 words and the core has
+// few to spare; the last 1,024 words take 5.
+module avox_irom (
+	input  logic        clk,
+	input  logic [12:0] addr,
+	output logic [41:0] q
+);
+	localparam int WORDS = 5120;
+`ifdef ALTERA_RESERVED_QIS
+	altsyncram #(
+		.init_file              ("core/atarivox/vox_irom.mif"),
+		.intended_device_family ("Cyclone V"),
+		.lpm_type               ("altsyncram"),
+		.numwords_a             (WORDS),
+		.operation_mode         ("ROM"),
+		.outdata_aclr_a         ("NONE"),
+		.outdata_reg_a          ("UNREGISTERED"),
+		.ram_block_type         ("M10K"),
+		.width_a                (42),
+		.widthad_a              (13)
+	) u_rom (
+		.address_a (addr),
+		.clock0    (clk),
+		.q_a       (q)
+	);
+`else
+	logic [41:0] mem [0:WORDS-1];
+	initial $readmemh("rtl/vox_irom.hex", mem);
+	always_ff @(posedge clk) q <= (addr < 13'(WORDS)) ? mem[addr] : 42'd0;
+`endif
 
 endmodule
 

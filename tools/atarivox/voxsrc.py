@@ -72,6 +72,7 @@ K_GATE = int(round(0.02 * 65536))
 K_PON = int(round(0.25 * 4096))
 K_NSWEEP_HP = int(round(P.NSWEEP_HPK * 65536))
 THUMP_TICKS = P.ticks(P.THUMP_MS)
+RA_TICKS = P.ticks(30)              # the reference reads the command after a sound in its last 30 ms (READ_AHEAD_MS)
 RECIP_THUMP = int(round(65536 / THUMP_TICKS))
 K_WANDER_IN = int(round(P.WANDER_DEPTH / (0.57735 * math.sqrt(P.WANDER_RATE / 2.0)) * 65536))
 K_WANDER_RATE = int(round(P.WANDER_RATE * 65536))
@@ -101,8 +102,8 @@ K_L5 = int(round(_l1 / (2.0 * math.pi * P.LPF_ZERO / RATE) * 65536))
 K_E01 = K_E0 - K_E1
 
 # ------------------------------------------------------------------ the record buffers
-H_NSEG, H_EFFECT, H_PITCH, H_VOL, H_BEND, H_RESET, H_PAUSE, H_TOTAL = range(8)
-H_PARAMS = 8
+H_NSEG, H_EFFECT, H_PITCH, H_VOL, H_BEND, H_RESET, H_PAUSE, H_TOTAL, H_SPEED, H_RA, H_RAV = range(11)
+H_PARAMS = 11
 H_SEGS = H_PARAMS + NPARAM
 SEG_WORDS, MAX_SEGS = 5, 14         # ticks, flags word, from, to, extras address
 S_TICKS, S_FW, S_FROM, S_TO, S_X = range(5)
@@ -116,7 +117,8 @@ STATE = dict(
     # the planner
     speed=1, pitch=1, bend=1, volume=1, fast=1, slow=1, slow_next=1, joined=1, after_pause=1, had_sound=1,
     last_voiced=1, prev_code=1, last_ok=1, last=FRAME_WORDS, repeat=1, romptr=1, psave=1, nfr=1, pb=1,
-    abort_req=1, ready_req=1, power_req=1, hold=1, nb=1, pbend=1,
+    abort_req=1, ready_req=1, power_req=1, hold=1, nb=1, pbend=1, ramp_seg=1, fhold=3, after_reset=1, after_snd=1,
+    ra_at=1,
     # the hand-over: the next record's buffer is ready; samples left in the one playing
     p_ready=1, s_left=1, starved=1,
     # the synthesizer
@@ -275,6 +277,84 @@ def seg_addr(j):
     return g.pb + H_SEGS + SEG_WORDS * j
 
 
+def frame_room(n):
+    """n more frames fit the record."""
+    return g.nfr + n <= MAX_FRAMES
+
+
+def lerp_frame(a, b, tq):
+    """A frame tq (Q12) of the way from a to b, in the record."""
+    ref = new_frame()
+    k = 0
+    while k < FRAME_WORDS:
+        x = fw(a, k)
+        fset(ref, k, x + mul(fw(b, k) - x, tq, 12))
+        k = k + 1
+    return ref
+
+
+def split_at(at):
+    """Split the record's segments at tick `at` from its start (the reference's split_at); returns the segment that
+    starts there, or -1 (past the end, or no room)."""
+    n = g.buf[g.pb + H_NSEG]
+    acc = 0
+    k = 0
+    while k < n and acc + seg_ticks(k) <= at:
+        acc = acc + seg_ticks(k)
+        k = k + 1
+    if k >= n:
+        return -1
+    if acc == at:
+        return k
+    if n >= MAX_SEGS or not frame_room(1):
+        return -1
+    s = seg_addr(k)
+    nt = g.buf[s + S_TICKS]
+    t1 = at - acc
+    mid = lerp_frame(g.buf[s + S_FROM], g.buf[s + S_TO], rdiv(t1 * 4096, nt))
+    j = n
+    while j > k:
+        a = seg_addr(j)
+        w = 0
+        while w < SEG_WORDS:
+            g.buf[a + w] = g.buf[a - SEG_WORDS + w]
+            w = w + 1
+        j = j - 1
+    g.buf[s + S_TICKS] = t1
+    g.buf[s + S_TO] = mid
+    g.buf[s + SEG_WORDS + S_TICKS] = nt - t1
+    g.buf[s + SEG_WORDS + S_FROM] = mid
+    g.buf[g.pb + H_NSEG] = n + 1
+    return k + 1
+
+
+def anticipate(at, f2, f3):
+    """The sound's last `at` ticks bend F2 and F3 on one line to (f2, f3) (the reference's anticipate)."""
+    total = total_ticks()
+    if at <= 0 or at >= total - 1:
+        return
+    k = split_at(total - at)
+    n = g.buf[g.pb + H_NSEG]
+    if k < 0 or not frame_room(n - k):
+        return
+    s = seg_addr(k)
+    f2a = fw(g.buf[s + S_FROM], FR_F + 1)
+    f3a = fw(g.buf[s + S_FROM], FR_F + 2)
+    el = 0
+    prev = g.buf[s + S_FROM]
+    while k < n:
+        s = seg_addr(k)
+        g.buf[s + S_FROM] = prev
+        el = el + g.buf[s + S_TICKS]
+        tq = rdiv(el * 4096, at)
+        nx = fcopy(g.buf[s + S_TO])
+        fset(nx, FR_F + 1, f2a + mul(f2 - f2a, tq, 12))
+        fset(nx, FR_F + 2, f3a + mul(f3 - f3a, tq, 12))
+        g.buf[s + S_TO] = nx
+        prev = nx
+        k = k + 1
+
+
 def add_seg(nt, fa, fb, v):
     """A built segment (a stop's): no flags, no extras."""
     if nt > 0:
@@ -394,6 +474,8 @@ def prepare(code, nxt, copy):
     g.buf[pb + H_VOL] = g.volume
     g.buf[pb + H_BEND] = g.pbend
     g.buf[pb + H_PAUSE] = 0
+    g.buf[pb + H_SPEED] = g.speed
+    g.buf[pb + H_RA] = 0
     base = R_PLAN_INDEX + 4 * idx
     if copy:
         addr = rom[R_COPY_INDEX + idx]
@@ -401,7 +483,7 @@ def prepare(code, nxt, copy):
         addr = rom[base]
         if not effect and kind != K_VOWEL and kind != K_GLIDE and (idx < 17 or idx > 20):
             c = 0
-            if g.after_pause:
+            if g.after_pause and not (kind == K_VFRIC and g.after_reset):
                 c = 1
             elif g.joined and g.last_ok:
                 c = 2 if g.last_voiced else 3
@@ -442,33 +524,72 @@ def prepare(code, nxt, copy):
     if not effect and not copy and (kind == K_STOP or kind == K_VSTOP):
         build_stop(code, nxt)
         ctx = 9
+    if code == 190 and not copy and nxt >= 128 and last_voice():
+        set_ticks(0, seg_ticks(0) + tk(mul(25 * 4096, sf(R_SF_SPEECH), 16)))
     if g.joined and not effect:
         g.buf[pb + H_PARAMS + P_ATTACK] = 0
         g.buf[pb + H_PARAMS + P_PON] = 0
         if last_voice() and g.buf[pb + H_NSEG] > 0 and ctx == 0:
             s0 = seg_addr(0)
             f0 = fcopy(g.buf[s0 + S_FROM])
+            pk = kind_of(g.prev_code)
+            own = pk == K_VSTOP and g.prev_code != 178 and g.prev_code != 179 and (kind == K_VOWEL or kind == K_GLIDE)
             for k in range(3):
                 fset(f0, FR_F + k, g.last[FR_F + k])
-                fset(f0, FR_A + k, g.last[FR_A + k])
-            fset(f0, FR_LV, g.last[FR_LV])
+                if not own:
+                    fset(f0, FR_A + k, g.last[FR_A + k])
+            if not own:
+                fset(f0, FR_LV, g.last[FR_LV])
+            g.buf[s0 + S_FROM] = f0
+    if not last_voice() and not effect and not copy and (kind == K_VOWEL or kind == K_GLIDE or kind == K_NASAL or kind == K_VFRIC) and g.buf[pb + H_NSEG] > 0 and frame_room(1):
+        s0 = seg_addr(0)
+        fa = g.buf[s0 + S_FROM]
+        if fw(fa, FR_A) + fw(fa, FR_A + 1) + fw(fa, FR_A + 2) + fw(fa, FR_NA) == 0 and g.fhold[0] + g.fhold[1] + g.fhold[2] > 0:
+            f0 = fcopy(fa)
+            for k in range(3):
+                if g.fhold[k] > 0:
+                    fset(f0, FR_F + k, g.fhold[k])
             g.buf[s0 + S_FROM] = f0
     nseg = g.buf[pb + H_NSEG]
     if kind == K_VOWEL and not copy and nseg == 2 and not effect:
         s0 = seg_addr(0)
         fa = g.buf[s0 + S_FROM]
         fb = g.buf[s0 + S_TO]
-        de = 0
-        if g.joined and last_voice():
-            de = abs(erb(fw(fa, 0)) - erb(fw(fb, 0)))
-            d1 = abs(erb(fw(fa, 1)) - erb(fw(fb, 1)))
-            de = max(de, d1)
+        # 5 ms per ERB of F1 / F2 from where the voice starts: the last sound, or the formants held over a hiss
+        de = max(abs(erb(fw(fa, 0)) - erb(fw(fb, 0))), abs(erb(fw(fa, 1)) - erb(fw(fb, 1))))
         ms = max(5 * de, 25 * 4096)
         tr = tk(mul(ms, sfs(), 16))
         tot = seg_ticks(0) + seg_ticks(1)
+        # after GE or NGE the vowel is longer by 8 (NGE 6) ms per ERB of F2 from the stop's release (AUD 9)
+        if g.prev_code == 178 or g.prev_code == 143:
+            d2 = abs(erb(fw(fa, 1)) - erb(fw(fb, 1)))
+            tot = tot + tk(mul((6 if g.prev_code == 143 else 8) * d2, sf(R_SF_FX), 16))
         tr = min(tr, tot - 1)
         set_ticks(0, tr)
         set_ticks(1, tot - tr)
+        # after KE it starts on the velar locus (F1 300, F2 2100 Hz) and glides from it to its own, 8 ms per ERB of
+        # F2, and is 4 ms per ERB longer (AUD 10)
+        if g.prev_code == 194 and frame_room(1):
+            lf = fcopy(fb)
+            fset(lf, FR_F, 1200 + g.pbend)
+            fset(lf, FR_F + 1, 8400 + g.pbend)
+            d2 = abs(erb(fw(lf, 1)) - erb(fw(fb, 1)))
+            tot = tot + tk(mul(4 * d2, sf(R_SF_FX), 16))
+            gl = min(tk(mul(8 * d2, sf(R_SF_FX), 16)), tot - tr - 1)
+            set_ticks(1, tot - tr)
+            if gl > 0:
+                g.buf[s0 + S_TO] = lf
+                s1 = seg_addr(1)
+                g.buf[s1 + S_TICKS] = gl
+                g.buf[s1 + S_FROM] = lf
+                add_seg(tot - tr - gl, fb, fb, 1)
+    if not effect:
+        pk = kind_of(g.prev_code)
+        g.buf[pb + H_PARAMS + P_VAFTER] = 1 if not g.after_pause and (pk == K_VSTOP or (g.prev_code >= 140 and g.prev_code <= 144)) else 0
+        nk = kind_of(nxt) if nxt <= 199 else -1
+        if idx == 8 and (nk == K_FRIC or nk == K_STOP or nk == K_AFFR or nxt == 145):
+            g.buf[pb + H_PARAMS + P_ATTACK] = tk(20 * 4096)
+            g.buf[pb + H_PARAMS + P_PON] = 0
     g.joined = 0
     if nxt >= 0 and not effect and nseg > 0:
         joins(code, nxt, kind, idx)
@@ -487,6 +608,17 @@ def prepare(code, nxt, copy):
         g.last_voiced = 0
     if effect:
         g.last_ok = 0
+    else:
+        if code == 187 or code == 191:
+            g.fhold[0] = 1600
+            g.fhold[1] = 6400
+        j = 0
+        while j < g.buf[pb + H_NSEG]:
+            ref = g.buf[seg_addr(j) + S_TO]
+            if fw(ref, FR_A) + fw(ref, FR_A + 1) + fw(ref, FR_A + 2) > 0:
+                for k in range(3):
+                    g.fhold[k] = fw(ref, FR_F + k)
+            j = j + 1
     g.buf[pb + H_RESET] = 0 if g.joined else 1
     g.buf[pb + H_TOTAL] = total_ticks()
 
@@ -498,11 +630,49 @@ def joins(code, nxt, kc, idx):
     sl = seg_addr(nseg - 1)
     nk = kind_of(nxt) if nxt <= 199 else -1
     lastv = g.buf[sl + S_FW] & F_VOICED
+    nasal = code >= 140 and code <= 144
+    # a voiced sound into SE bends F2 and F3 to ZZ's over its last 40 ms (AUD 27)
+    if nxt == 187 and lastv:
+        anticipate(tk(mul(40 * 4096, sf(R_SF_SPEECH), 16)), af(39, A_F1 + 1) * 64 + g.pbend, af(39, A_F1 + 2) * 64 + g.pbend)
+    # GO into OW, OWRR, OWIY, OWWW releases on F2 1430 and F3 1920 Hz, F3 the stronger (AUD 32)
+    if code == 179 and (nxt == 137 or nxt == 153 or nxt == 156 or nxt == 164) and frame_room(2):
+        go_release()
+    nseg = g.buf[pb + H_NSEG]
+    sl = seg_addr(nseg - 1)
+    # a vowel or glide into TT moves F2 to 1600 Hz over its last 20 ms (AUD 28)
+    if nxt == 191 and (kc == K_VOWEL or kc == K_GLIDE) and total_ticks() > tk(20 * 4096) + 2:
+        if split_at(total_ticks() - tk(20 * 4096)) > 0 and frame_room(1):
+            nseg = g.buf[pb + H_NSEG]
+            sl = seg_addr(nseg - 1)
+            to = fcopy(g.buf[sl + S_TO])
+            fset(to, FR_F + 1, 6400)
+            g.buf[sl + S_TO] = to
+    # NE or NO into GO or GE runs on 18 ms, 25 more before a Slow, none before a Fast (AUD 12)
+    if (code == 141 or code == 142) and (nxt == 178 or nxt == 179) and not g.slow and not find_ahead(7):
+        set_ticks(nseg - 1, seg_ticks(nseg - 1) + tk((43 if g.slow_next else 18) * 4096))
+    # a sound but a stop or nasal before a slowed TT runs on 40 ms, unless a pause follows the TT (AUD 14)
+    if nxt == 191 and g.slow_next and kc != K_STOP and not nasal:
+        j = find_ahead(-1)
+        c = peek(j + 1) if j >= 0 else -1
+        if not (c >= 0 and c <= 6):
+            set_ticks(nseg - 1, seg_ticks(nseg - 1) + tk(40 * 4096))
+    # a slowed TT, not after a nasal, into a voiced sound releases 15 ms longer
+    if code == 191 and g.slow and not (g.prev_code >= 140 and g.prev_code <= 144) and nxt <= 199 and nk != K_STOP and nk != K_FRIC:
+        set_ticks(nseg - 1, seg_ticks(nseg - 1) + tk(15 * 4096))
     both = lastv and kc != K_STOP and kc != K_VSTOP and nxt <= 199 and nk != K_FRIC and nk != K_STOP
     cut = 0
     if nxt != code and kc != K_STOP:
         cut = tk(30 * 4096) if both else tk(15 * 4096)
-    if nxt == 191 and not (code >= 140 and code <= 144) and not g.slow_next:
+    if nxt == 191 and not nasal and not g.slow_next:
+        cut = 0
+    # NE or NO into KE or KO: no overlap (AUD 13)
+    if (code == 141 or code == 142) and (nxt == 194 or nxt == 195):
+        cut = 0
+    # PO after a vowel, into a voiced sound, overlaps 20 ms
+    if code == 199 and g.last_ok and g.last[FR_A] > 0 and not (g.prev_code >= 140 and g.prev_code <= 144) and nxt <= 199 and nk != K_STOP and nk != K_FRIC:
+        cut = tk(20 * 4096)
+    # no overlap into TH (AUD 16)
+    if nxt == 190:
         cut = 0
     if both and nxt <= 199:
         if code >= 140 and code <= 144 and nk == K_VOWEL:
@@ -551,6 +721,30 @@ def joins(code, nxt, kc, idx):
     g.joined = 1
 
 
+def go_release():
+    """GO's release (and its nasal ramp) on F2 1430 and F3 1920 Hz, A2 halved, A3 six times A3's end level."""
+    n = g.buf[g.pb + H_NSEG]
+    s = seg_addr(n - 1)
+    to = g.buf[s + S_TO]
+    a2 = mul(fw(to, FR_A + 1), 32768, 16)
+    a3 = fw(to, FR_A + 2) * 6
+    m = 2
+    q = s
+    if g.ramp_seg >= 0 and g.ramp_seg < n - 1 and frame_room(4):
+        m = 4
+        q = seg_addr(g.ramp_seg)
+    k = 0
+    while k < m:
+        a = (s if k < 2 else q) + (S_FROM if k == 0 or k == 2 else S_TO)
+        x = fcopy(g.buf[a])
+        fset(x, FR_F + 1, 5720 + g.pbend)
+        fset(x, FR_F + 2, 7680 + g.pbend)
+        fset(x, FR_A + 1, a2)
+        fset(x, FR_A + 2, a3)
+        g.buf[a] = x
+        k = k + 1
+
+
 def build_stop(code, nxt):
     """A stop as the reference's add_stop builds it (sjeng.py's build_stop)."""
     pb = g.pb
@@ -558,6 +752,7 @@ def build_stop(code, nxt):
     kind = af(i, A_KIND)
     g.buf[pb + H_NSEG] = 0
     g.nfr = 0
+    g.ramp_seg = -1
     silent = silent_frame()
     if g.joined and last_voice():
         frm = last_frame()
@@ -648,6 +843,7 @@ def build_stop(code, nxt):
     if nasal_join and rel > t10 + 1:
         low = fcopy(tgt)
         fset(low, FR_LV, mul(fw(tgt, FR_LV), 20724, 16))
+        g.ramp_seg = g.buf[pb + H_NSEG]
         add_seg(t10, low, tgt, 1)
         add_seg(rel - t10, tgt, t2, 1)
         nasal_ramp = 1
@@ -742,16 +938,19 @@ def next_sound():
         j = j + n
 
 
-def slow_ahead():
-    """A Slow (8) before the next sound."""
+def find_ahead(want):
+    """Among the codes before the next sound: 1 if `want` (Fast 7, Slow 8) is there, else 0; with want -1, the next
+    sound's place (-1 if the phrase ends first)."""
     j = 0
     while True:
         c = peek(j)
-        if c == 8:
+        if c >= 128 and c <= 254:
+            return j if want < 0 else 0
+        if c == want:
             return 1
-        n = skip_len(c) if c >= 0 and c < 128 else 0
+        n = skip_len(c) if c >= 0 else 0
         if n == 0:
-            return 0
+            return -1 if want < 0 else 0
         j = j + n
 
 
@@ -771,6 +970,9 @@ def hand_over():
 
 
 def pause(ticks):
+    if ticks >= tk(70 * 4096):
+        for k in range(3):
+            g.fhold[k] = 0
     g.joined = 0
     g.after_pause = g.had_sound
     g.last_ok = 0
@@ -795,23 +997,34 @@ def sound(c):
         # what follows, read as late as the reference reads it (as the sound before ends): bytes sent one a frame
         # have arrived by then
         later = c if k < copies - 1 else next_sound()
-        g.slow_next = slow_ahead()
+        g.slow_next = find_ahead(8)
         g.pbend = 4 * roms[R_BEND + g.bend]
         prepare(c, later, again)
         hand_over()
         k = k + 1
     g.prev_code = c
+    g.after_snd = 1
     g.after_pause = 0
+    g.after_reset = 0
     g.had_sound = 1
     g.fast = 0
     g.slow = 0
 
 
 def reset_controls():
+    """The defaults (Reset, 31; power on): the controls, the one-shot modifiers, the last sound and the held
+    formants (the reference's reset_controls)."""
     g.volume = 96
     g.speed = 114
     g.pitch = 88
     g.bend = 5
+    g.repeat = 0
+    g.fast = 0
+    g.slow = 0
+    g.prev_code = -1
+    g.after_reset = 1
+    for k in range(3):
+        g.fhold[k] = 0
 
 
 def main():
@@ -840,8 +1053,16 @@ def main_loop():
     g.had_sound = 0
     while True:
         c = getbyte()
+        ra = g.after_snd
+        g.after_snd = 0
         if (c >= 20 and c <= 26) or (c >= 28 and c <= 30):
             x = getbyte()
+            if ra and (c == 20 or c == 21):
+                # read ahead: the sound just planned changes its level or rate in its last 30 ms (the reference's
+                # read_ahead)
+                b = BUF_WORDS * (1 - g.nb)
+                g.buf[b + H_RAV] = min(x, 127)
+                g.buf[b + H_RA] = c
             if c == 20:
                 g.volume = min(x, 127)
             elif c == 21:
@@ -962,6 +1183,8 @@ def chip_sample():
                 g.stotal = 0
             return silence_sample()
         start_record()
+    if g.stick == g.ra_at:
+        read_ahead()
     g.s_left = g.stotal - g.stick
     if g.nseg == 0:
         g.stick = g.stick + 1
@@ -969,10 +1192,39 @@ def chip_sample():
     return synth_tick()
 
 
+def read_ahead():
+    """The command after the sound, read in its last 30 ms: Volume at once; Speed rescales what is left of it (the
+    segment playing from the next tick; its glide's t jumps as the reference's does, its decays keep their rate)."""
+    cb = g.cb
+    c = g.buf[cb + H_RA]
+    v = g.buf[cb + H_RAV]
+    if c == 20:
+        g.vol_q = rom[R_VOL + v]
+    elif c == 21:
+        a = 147 if g.effect else 162
+        sc = divu((a - v) * 65536, a - g.buf[cb + H_SPEED])
+        tot = 0
+        k = 0
+        while k < g.nseg:
+            s = cb + H_SEGS + SEG_WORDS * k
+            n = g.buf[s + S_TICKS]
+            if k == g.cur:
+                n = g.tick + 1 + rnd_mul(n - g.tick - 1, sc)
+                g.n = n
+                g.r = divu(67108863, max(n - 1, 1))
+            elif k > g.cur:
+                n = max(1, rnd_mul(n, sc))
+            g.buf[s + S_TICKS] = n
+            tot = tot + n
+            k = k + 1
+        g.stotal = tot
+
+
 def start_record():
     """The pending record starts playing."""
     cb = BUF_WORDS * (1 - g.nb)
     g.cb = cb
+    g.ra_at = -1
     g.p_ready = 0
     g.playing = 1
     g.nseg = g.buf[cb + H_NSEG]
@@ -1004,6 +1256,10 @@ def start_record():
     g.onset_end = g.buf[pp + P_ONSET_FROM] + g.buf[pp + P_ONSET]
     g.rg = g.buf[pp + P_RELEASE_GAIN]
     g.slew_k = mul(g.buf[pp + P_BSCALE], K_FXSLEW2 if g.effect else K_SLEW2, 16)
+    # the read ahead: at the last segment's start for a fading effect, else RA_TICKS before the end
+    g.ra_at = max(0, g.stotal - RA_TICKS)
+    if g.buf[cb + H_SEGS + SEG_WORDS * (g.nseg - 1) + S_FW] & FX_FADE:
+        g.ra_at = g.stotal - g.buf[cb + H_SEGS + SEG_WORDS * (g.nseg - 1) + S_TICKS]
 
 
 def iexp_step(c, r):

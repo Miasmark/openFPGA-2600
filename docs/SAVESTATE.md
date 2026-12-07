@@ -69,9 +69,12 @@ copy, a phrase the AtariVox is speaking. ss_ctl freezes (`frz`, the chain's
 
 - the console out of reset, a cartridge loaded (its CRC32 known);
 - **a frame boundary:** the first CPU cycle (the 6507's phi1 enable,
-  `cpu_ce`) after the machine's VSync rose. With no VSync for 4 periods of
-  2^18 clk_sys (about 73 ms: a program that never writes VSYNC) the next CPU
-  cycle will do;
+  `cpu_ce`) after the machine's VSync rose; if the peripherals are not quiet
+  on it, the next frame's. With no VSync for 4 periods of 2^18 clk_sys
+  (about 73 ms: a program that never writes VSYNC) the next CPU cycle will
+  do. (Before this, both held once met: a save that waited for the AtariVox
+  froze on the clock the voice fell quiet, mid-frame, its frame's picture
+  part black.)
 - **quiet peripherals:** no SaveKey RAM access pending (`sk_pend`, the
   EEPROM's request lines), no FA2 flash copy (no request for 8 clocks), and
   the AtariVox silent (`atarivox.sv`'s `quiet`: nothing coming in or waiting
@@ -166,7 +169,7 @@ Payload:
 
 | Bytes | Words | Part |
 |---|---|---|
-| 64-491 | 16-122 | the scan chain: 3415 bits (signature $F7F4F628), 107 words, the first bit out in bit 31 of word 16; the last word's bits past the chain 0 |
+| 64-491 | 16-122 | the scan chain: 3418 bits (signature $9067E4EC), 107 words, the first bit out in bit 31 of word 16; the last word's bits past the chain 0 |
 | 492-575 | 123-143 | 0 |
 | 576-703 | 144-175 | RIOT RAM, 128 bytes, four a word (the first in bits 31-24) |
 | 704-959 | 176-239 | FA2 work RAM, 256 bytes, as the RIOT RAM |
@@ -184,7 +187,7 @@ The chain's hand-made segments, after the machine's (in chain order):
 | virtual_axis5 | 245 | slot, per axis {pos16, vel, analog_on, rest, rest_valid}, axes 0-1 phase |
 | lightgun |  | (generated: lightgun.sv) |
 | EEPROM_24LC0X |  | (generated: EEPROM_24LC256.sv, the SaveKey's bus state) |
-| atarivox | 597 | div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, clear_set, power_set, vol_set, scp, esc, arg, hold, mt0, ma7, sval, vol}, {wp, rp, count}; avox_engine's 461 bits (with its 16-sample output FIFO) and its RAMs' 47 address bits |
+| atarivox | 600 | div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, clear_set, power_set, vol_set, scp, esc, arg, hold, mt0, ma7, sval, vol}, {wp, rp, count}; avox_engine's 463 bits (with its 16-sample output FIFO) and its RAMs' 48 address bits |
 | atari2600_pocket | 15 | {ms_div, ms_tick}: the virtual axes' 1 kHz tick |
 
 <!-- END GENERATED -->

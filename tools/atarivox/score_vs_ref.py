@@ -2,7 +2,7 @@
 """Score a SpeakJet renderer against the reference (speakjet_ref/: Andrew
 Davie's library, measured from two real AtariVoxes).
 
-    score_vs_ref.py [--set allo,fx,phrase] [--json FILE] RENDERER...
+    score_vs_ref.py [--set allo,fx,phrase,join] [--json FILE] RENDERER...
 
 RENDERER is one of
     engine      the engine's program in the emulator (sjhw.py), as the FPGA plays it
@@ -78,6 +78,28 @@ DAVIE_PHRASES = {
     'repeat': [26, 4, 194, 2, 26, 3, 211],
 }
 
+# sounds side by side that the library treats specially (its join rules, the formants held over a hiss, the
+# read ahead of Volume and Speed): what the per-sound plans cannot hold (docs/ATARIVOX.md, "The engine's program")
+_AW, _IY, _EH, _UW, _OW, _NE, _NO, _NGE, _GE, _GO, _KE, _KO, _PO, _TT, _TH, _SE = (
+    136, 128, 131, 139, 137, 141, 142, 143, 178, 179, 194, 195, 199, 191, 190, 187)
+JOIN_TEST = {
+    'ne_go_ow': [_NE, _GO, _OW], 'no_ge_iy': [_NO, _GE, _IY], 'ne_slow_go_ow': [_NE, 8, _GO, _OW],
+    'ne_fast_go_ow': [_NE, 7, _GO, _OW], 'ne_ke_ow': [_NE, _KE, _OW], 'no_ko_ow': [_NO, _KO, _OW],
+    'aw_po_aw': [_AW, _PO, _AW], 'iy_po_eh': [_IY, _PO, _EH], 'aw_slow_tt_aw': [_AW, 8, _TT, _AW],
+    'ay_slow_tt_ux': [132, 8, _TT, 134], 'slow_tt_aw': [8, _TT, _AW], 'eh_slow_tt_iy': [_EH, 8, _TT, _IY],
+    'aw_th_aw': [_AW, _TH, _AW], 'ihww_th_rr': [162, _TH, 148], 'iy_se': [_IY, _SE], 'aw_se_aw': [_AW, _SE, _AW],
+    'aw_tt': [_AW, _TT], 'iy_tt_aw': [_IY, _TT, _AW], 'go_ow': [_GO, _OW], 'go_owww': [_GO, 164],
+    'go_owiy': [_GO, 156], 'aw_iy': [_AW, _IY], 'iy_aw': [_IY, _AW], 'aw_eh': [_AW, _EH], 'uw_aw': [_UW, _AW],
+    'ih_ay_oh': [129, 132, 135], 'ge_ow': [_GE, _OW], 'ge_uw': [_GE, _UW], 'nge_aw': [_NGE, _AW],
+    'ke_aw': [_KE, _AW], 'ke_ow': [_KE, _OW], 'ke_uw': [_KE, _UW], 'aw_th_eh': [_AW, _TH, _EH],
+    'eh_th_p1': [_EH, _TH, 1],
+    'vol16_after_iy': [_IY, 20, 16, _AW], 'vol127_after_aw': [20, 40, _AW, 20, 127, _IY],
+    'speed60_after_aw': [_AW, 21, 60, _IY], 'speed127_after_aw': [_AW, 21, 127, _EH],
+    'speed90_after_ow': [_OW, 21, 90, 134], 'speed_d1': [21, 60, 241, 21, 114, 241], 'speed_d1b': [241, 21, 127, 241],
+    'vol_fx': [200, 20, 20, 201],
+}
+
+
 def items(sets):
     out = []
     if 'allo' in sets:
@@ -87,6 +109,8 @@ def items(sets):
     if 'phrase' in sets:
         out += [('phrase', 'q_' + k, v) for k, v in VOX_TEST.items()]
         out += [('phrase', 'p_' + k, v) for k, v in DAVIE_PHRASES.items()]
+    if 'join' in sets:
+        out += [('join', 'j_' + k, v) for k, v in JOIN_TEST.items()]
     return out
 
 
