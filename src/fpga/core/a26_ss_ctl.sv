@@ -30,8 +30,8 @@
 // scan chain's ss_frz) and the wrapper's peripherals; the wrapper's
 // substitute raster keeps the Pocket's video in sync meanwhile. The freeze
 // lands at a frame boundary: the first CPU cycle (cpu_ce, the phi1 enable)
-// after the machine's VSync rose, with the machine out of reset, and only
-// while the peripherals are quiet (quiet: no SaveKey RAM access, no FA2 flash
+// after the machine's VSync rose (not quiet then: the next frame's), with
+// the machine out of reset, and only while the peripherals are quiet (quiet: no SaveKey RAM access, no FA2 flash
 // copy, the AtariVox silent). Without a VSync for 4 periods of 2^18 clk_sys
 // (about 73 ms) it freezes at the next CPU cycle anyway; with no quiet point
 // for 128 periods (2.3 s: the AtariVox speaking) the save or load ends with
@@ -273,14 +273,19 @@ module a26_ss_ctl (
 	always_ff @(posedge clk) begin
 		vs_q <= vsync;
 		per <= per + 18'd1;
-		// a VSync since the freeze was wanted; periods without one
+		// a VSync since the freeze was wanted, until the CPU cycle after it (the frame boundary: if the peripherals
+		// are not quiet then, the next VSync's); periods without one
 		if (!want || frz) begin
 			vs_seen <= 1'b0;
 			nov <= 3'd0;
 		end else begin
 			if (vsync && !vs_q)
 				vs_seen <= 1'b1;
-			if (per == 18'h3FFFF && !nov[2])
+			else if (cpu_ce)
+				vs_seen <= 1'b0;
+			if (vsync && !vs_q)
+				nov <= 3'd0;                         // periods without a VSync: counted from the last
+			else if (per == 18'h3FFFF && !nov[2])
 				nov <= nov + 3'd1;
 		end
 		case (fst)
