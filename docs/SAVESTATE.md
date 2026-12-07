@@ -166,13 +166,13 @@ Payload:
 
 | Bytes | Words | Part |
 |---|---|---|
-| 64-487 | 16-121 | the scan chain: 3389 bits (signature $41015F92), 106 words, the first bit out in bit 31 of word 16; the last word's bits past the chain 0 |
-| 488-511 | 122-127 | 0 |
-| 512-639 | 128-159 | RIOT RAM, 128 bytes, four a word (the first in bits 31-24) |
-| 640-895 | 160-223 | FA2 work RAM, 256 bytes, as the RIOT RAM |
-| 896-3967 | 224-991 | AtariVox register file and data memory, words 0-767 |
-| 3968-3971 | 992 | the SRAM controller's cartridge byte (`c_rdata`) at the freeze, bits 7-0 (the rest 0): what the 6507 reads on a cycle that issues no new SRAM access (section 2.2) |
-| 3972-4095 | 993-1023 | 0 |
+| 64-491 | 16-122 | the scan chain: 3415 bits (signature $F7F4F628), 107 words, the first bit out in bit 31 of word 16; the last word's bits past the chain 0 |
+| 492-575 | 123-143 | 0 |
+| 576-703 | 144-175 | RIOT RAM, 128 bytes, four a word (the first in bits 31-24) |
+| 704-959 | 176-239 | FA2 work RAM, 256 bytes, as the RIOT RAM |
+| 960-4031 | 240-1007 | AtariVox register file and data memory, words 0-767 |
+| 4032-4035 | 1008 | the SRAM controller's cartridge byte (`c_rdata`) at the freeze, bits 7-0 (the rest 0): what the 6507 reads on a cycle that issues no new SRAM access (section 2.2) |
+| 4036-4095 | 1009-1023 | 0 |
 | 4096-36863 | 1024-9215 | cartridge RAM: the SRAM's cartridge area, bytes 0-32767, as the RIOT RAM |
 | 36864-131071 | | not stored: read as 0, and a load refuses a blob with anything else written there |
 
@@ -184,7 +184,7 @@ The chain's hand-made segments, after the machine's (in chain order):
 | virtual_axis5 | 245 | slot, per axis {pos16, vel, analog_on, rest, rest_valid}, axes 0-1 phase |
 | lightgun |  | (generated: lightgun.sv) |
 | EEPROM_24LC0X |  | (generated: EEPROM_24LC256.sv, the SaveKey's bus state) |
-| atarivox | 571 | div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, scp, esc}, {wp, rp, count}; avox_engine's 457 bits (with its 16-sample output FIFO) and its RAMs' 47 address bits |
+| atarivox | 597 | div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, clear_set, power_set, vol_set, scp, esc, arg, hold, mt0, ma7, sval, vol}, {wp, rp, count}; avox_engine's 461 bits (with its 16-sample output FIFO) and its RAMs' 47 address bits |
 | atari2600_pocket | 15 | {ms_div, ms_tick}: the virtual axes' 1 kHz tick |
 
 <!-- END GENERATED -->

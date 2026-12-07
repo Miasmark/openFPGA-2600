@@ -134,6 +134,11 @@ module a26_ss_ctl (
 	localparam int WA = 14;                        // staging word address bits
 	localparam int CHAIN_WORDS = (SS_CHAIN_BITS + 31) / 32;
 	localparam int LAST_BITS = SS_CHAIN_BITS - 32 * (CHAIN_WORDS - 1);
+	// the chain must fit its words (SS_W_CHAIN up to SS_W_RIOT); if it grows past them the build stops here, on a
+	// module that does not exist (tools/savestate/savestate.py gen refuses it too)
+	generate if (CHAIN_WORDS > SS_W_RIOT - SS_W_CHAIN) begin : g_chain_too_long
+		ss_chain_does_not_fit_its_words u_stop ();
+	end endgenerate
 
 	// ============================================== the staging RAM
 	// port a: the bridge (clk_74a); port b: the controller (clk_sys); one

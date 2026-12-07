@@ -49,7 +49,8 @@ module atarivox (
 		else if (!ss_frz)
 			div <= (reset || tick) ? 10'd0 : div + 10'd1;
 
-	logic       abort_set, ready_set, pop, half_full, peek_valid;
+	logic       abort_set, ready_set, clear_set, power_set, vol_set, hold, pop, half_full, peek_valid;
+	logic [6:0] vol;
 	logic [7:0] q, peek_q;
 	logic [6:0] count;
 	logic [5:0] peek;
@@ -67,6 +68,11 @@ module atarivox (
 		.line      (line),
 		.abort_set (abort_set),
 		.ready_set (ready_set),
+		.clear_set (clear_set),
+		.power_set (power_set),
+		.vol_set   (vol_set),
+		.vol       (vol),
+		.hold      (hold),
 		.pop       (pop),
 		.q         (q),
 		.count_o   (count),
@@ -94,6 +100,11 @@ module atarivox (
 		.tick          (tick),
 		.abort_set     (abort_set),
 		.ready_set     (ready_set),
+		.clear_set     (clear_set),
+		.power_set     (power_set),
+		.vol_set       (vol_set),
+		.vol           (vol),
+		.hold          (hold),
 		.fifo_q        (q),
 		.fifo_count    (count),
 		.fifo_pop      (pop),

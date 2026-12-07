@@ -6,23 +6,32 @@
 //   AtariVox drivers send them (62 CPU cycles on the 2600; 7800basic's loop
 //   comes out the same). The start bit is checked half a bit in; each data
 //   bit is sampled in its middle; a missing stop bit drops the byte.
-// - Serial control mode (the SpeakJet manual's SCP): a backslash ($5C) and
-//   the character after it are an escape, both consumed. "\0" enters the
-//   mode (0 is the AtariVox's node); any other character after the backslash
-//   leaves it, or keeps the chip out of it: a digit 1-9 is another node, and
-//   a non-numeric character ends the mode. Star Raiders (7800) sends "\V",
-//   which the first version took as entering the mode and then swallowed the
-//   game's speech. Inside the mode: R clears the buffer and stops the voice
-//   (abort), V says "Ready", W (hard reset) clears and leaves, X leaves;
-//   everything else (register settings such as 8J0N, S and T) is swallowed.
-//   None of it reaches the buffer.
+// - A command's argument: the byte after Volume, Speed, Pitch, Bend, the
+//   ports, Repeat, the EEPROM calls and Delay (20-26, 28-30) is a value and
+//   goes to the buffer whatever it is, 92 included (Pitch 92 is not an
+//   escape), as Andrew Davie's SpeakJet library (sj_write_byte) takes it.
+// - Serial control mode (the SpeakJet manual's SCP), as the library's
+//   scp_byte: a backslash ($5C) starts an escape. A digit after it names a
+//   node: "\0" (the AtariVox's) enters the mode, another digit leaves it or
+//   keeps the chip out. Any other character after it leaves the mode, or,
+//   outside it, goes on to the buffer (Star Raiders (7800) sends "\V": the
+//   V goes on, a code that does nothing). Inside the mode: digits build a
+//   number (A-F count as digits and add nothing), and the letter after it
+//   acts: H the memory type, J the address, N writes the register (type 0,
+//   address 7, the master volume: vol_set, the volume at once), R clears the
+//   buffer (clear_set: what is playing plays on), S holds the voice after
+//   the sound playing (hold), T lets it go, W powers on (abort_set and
+//   power_set: buffer, voice and controls reset; the mode left), X leaves;
+//   V says "Ready" (ready_set: the manual's, heard from Stratovox's "\0RVX"
+//   on a real AtariVox; the library leaves it out). The other registers
+//   (the SCP's own tones) are not kept. None of it reaches the buffer.
 // - The 64-byte buffer; DOWN reads low ("buffer half full") from 32 bytes,
 //   and a game sends only while it is high.
 //
 // Save states (docs/SAVESTATE.md): every register but the FIFO's read
 // register is in the scan chain (ss_si in, ss_so out): {sync, cnt, bitn, sh,
-// got, got_byte}, {abort_set, ready_set, scp, esc}, {wp, rp, count}; 57
-// bits. A save waits for `idle` (no byte coming in, none held, the FIFO
+// got, got_byte}, {abort_set, ready_set, clear_set, power_set, vol_set, scp,
+// esc, arg, hold, mt0, ma7, sval, vol}, {wp, rp, count}; 79 bits. A save waits for `idle` (no byte coming in, none held, the FIFO
 // empty), so the FIFO's contents and read register need not be saved. While
 // ss_en is high the registers shift; while ss_frz is high they hold, and
 // the FIFO takes no write.
@@ -43,6 +52,11 @@ module avox_rx #(
 
 	output logic       abort_set,       // pulses
 	output logic       ready_set,
+	output logic       clear_set,
+	output logic       power_set,
+	output logic       vol_set,
+	output logic [6:0] vol,             // the volume vol_set gives
+	output logic       hold,            // S..T: no new sound starts
 
 	input  logic       pop,
 	output logic [7:0] q,
@@ -101,34 +115,77 @@ module avox_rx #(
 
 	// ---------------------------------------------------------------- serial control mode
 	/* verilator lint_off PROCASSINIT */
-	logic scp = 1'b0, esc = 1'b0;
+	logic       scp = 1'b0, esc = 1'b0, arg = 1'b0, mt0 = 1'b1, ma7 = 1'b0;
+	logic [7:0] sval = 8'd0;            // the number being built, held at 255
 	/* verilator lint_on PROCASSINIT */
 	assign ss_c[1] = got_byte[0];
+	wire        two   = (got_byte >= 8'd20 && got_byte <= 8'd26) || (got_byte >= 8'd28 && got_byte <= 8'd30);
+	wire        digit = (got_byte >= 8'h30 && got_byte <= 8'h39);
+	wire        hexd  = digit || (got_byte >= 8'h41 && got_byte <= 8'h46);
+	wire [11:0] sv10  = {sval, 3'd0} + {3'd0, sval, 1'b0} + {8'd0, got_byte[3:0]};
 	logic push;
-	always_comb push = got && !scp && !esc && (got_byte != 8'h5C);
+	always_comb push = got && (arg || (esc ? (!digit && !scp) : (!scp && got_byte != 8'h5C)));
 	always_ff @(posedge clk) if (ss_en)
-		{abort_set, ready_set, scp, esc} <= {ss_c[1], abort_set, ready_set, scp};
+		{abort_set, ready_set, clear_set, power_set, vol_set, scp, esc, arg, hold, mt0, ma7, sval, vol} <=
+			{ss_c[1], abort_set, ready_set, clear_set, power_set, vol_set, scp, esc, arg, hold, mt0, ma7, sval, vol[6:1]};
 	else if (!ss_frz) begin
 		abort_set <= 1'b0;
 		ready_set <= 1'b0;
+		clear_set <= 1'b0;
+		power_set <= 1'b0;
+		vol_set   <= 1'b0;
 		if (reset) begin
-			scp <= 1'b0;
-			esc <= 1'b0;
+			scp  <= 1'b0;
+			esc  <= 1'b0;
+			arg  <= 1'b0;
+			hold <= 1'b0;
+			mt0  <= 1'b1;
+			ma7  <= 1'b0;
+			sval <= 8'd0;
 		end else if (got) begin
-			if (esc) begin                               // the escape's control value
+			if (arg)                                     // a command's value
+				arg <= 1'b0;
+			else if (esc) begin                          // the escape's character
 				esc <= 1'b0;
-				scp <= (got_byte == 8'h30);              // "\0" enters; anything else leaves
+				if (digit) begin                         // a node: "\0" enters, another leaves
+					scp  <= (got_byte == 8'h30);
+					sval <= 8'd0;
+					mt0  <= 1'b1;
+					ma7  <= 1'b0;
+				end else
+					scp <= 1'b0;                         // leaves; outside the mode it went on (push)
 			end else if (got_byte == 8'h5C)
 				esc <= 1'b1;
 			else if (scp) begin
-				case (got_byte)
-					8'h58: scp <= 1'b0;                   // X
-					8'h57: begin scp <= 1'b0; abort_set <= 1'b1; end   // W
-					8'h52: abort_set <= 1'b1;            // R
-					8'h56: ready_set <= 1'b1;            // V
-					default: ;
-				endcase
-			end
+				if (hexd) begin
+					if (digit) sval <= (sv10 > 12'd255) ? 8'd255 : sv10[7:0];
+				end else begin
+					sval <= 8'd0;
+					case (got_byte)
+						8'h48: mt0 <= (sval == 8'd0);                            // H
+						8'h4A: ma7 <= (sval == 8'd7);                            // J
+						8'h4E: if (mt0 && ma7) begin                             // N: the master volume
+							vol     <= (sval > 8'd127) ? 7'd127 : sval[6:0];
+							vol_set <= 1'b1;
+						end
+						8'h52: clear_set <= 1'b1;                                // R
+						8'h53: hold <= 1'b1;                                     // S
+						8'h54: hold <= 1'b0;                                     // T
+						8'h56: ready_set <= 1'b1;                                // V
+						8'h57: begin                                             // W
+							scp       <= 1'b0;
+							hold      <= 1'b0;
+							mt0       <= 1'b1;
+							ma7       <= 1'b0;
+							abort_set <= 1'b1;
+							power_set <= 1'b1;
+						end
+						8'h58: scp <= 1'b0;                                      // X
+						default: ;
+					endcase
+				end
+			end else
+				arg <= two;                              // a two-byte command: its value next
 		end
 	end
 
@@ -141,7 +198,7 @@ module avox_rx #(
 	/* verilator lint_on PROCASSINIT */
 	(* ramstyle = "M10K, no_rw_check" *) logic [7:0] mem [0:63];
 	(* ramstyle = "M10K, no_rw_check" *) logic [7:0] mem_p [0:63];   // a copy for the engine's look ahead
-	assign ss_c[2] = esc;
+	assign ss_c[2] = vol[0];
 	always_ff @(posedge clk) if (!(ss_en || ss_frz)) begin
 		if (push && count != 7'd64) begin
 			mem[wp]   <= got_byte;
@@ -155,7 +212,7 @@ module avox_rx #(
 	always_ff @(posedge clk) if (ss_en)
 		{wp, rp, count} <= {ss_c[2], wp, rp, count[6:1]};
 	else if (!ss_frz) begin
-		if (reset || abort_set) begin
+		if (reset || abort_set || clear_set) begin
 			wp    <= 6'd0;
 			rp    <= 6'd0;
 			count <= 7'd0;

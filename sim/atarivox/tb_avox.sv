@@ -1,11 +1,16 @@
 // Unit test for the AtariVox (src/fpga/core/atarivox): sends bytes on the
 // serial line as a game does (one whenever DOWN is high, 8N1 at 744 clocks a
 // bit) and logs, by clock (0 = the first clock out of reset):
+//   S clk byte     a byte received off the line
 //   P clk byte     a byte entering the buffer
-//   A clk / R clk  serial control R (abort) / V ("Ready")
+//   W clk          serial control W (power on: an abort and the controls reset)
+//   C clk / R clk  serial control R (clear) / V ("Ready")
+//   V clk vol      a volume written (register 7)
+//   H clk 0|1      hold (S..T) as it changes
 //   O clk sample   the sample the output FIFO gives up at a tick
-// tools/atarivox/vox_check.py replays the P/A/R events through the emulator
-// and compares every O line.
+// tools/atarivox/vox_check.py checks the events against a model of the
+// SpeakJet library's serial handling run on the S bytes, replays them
+// through the emulator and compares every O line.
 //
 //   +bytes=FILE    hex bytes, one per line ("gap N" waits N ms)
 //   +ms=N          run N ms after the last byte (default 400)
@@ -24,15 +29,20 @@ module tb_avox;
 
 	longint cyc = 0;
 	integer lf;
-	logic tick_d = 0;
+	logic tick_d = 0, hold_d = 0;
 	always @(posedge clk) begin
 		tick_d <= !reset && dut.tick;
+		hold_d <= dut.rx.hold;
 		if (reset) cyc <= 0;
 		else begin
 			cyc <= cyc + 1;
+			if (dut.rx.got) $fwrite(lf, "S %0d %0d\n", cyc, dut.rx.got_byte);
 			if (dut.rx.push && dut.rx.count != 7'd64) $fwrite(lf, "P %0d %0d\n", cyc, dut.rx.got_byte);
-			if (dut.rx.abort_set) $fwrite(lf, "A %0d\n", cyc);
+			if (dut.rx.abort_set) $fwrite(lf, "%s %0d\n", dut.rx.power_set ? "W" : "A", cyc);
+			if (dut.rx.clear_set) $fwrite(lf, "C %0d\n", cyc);
 			if (dut.rx.ready_set) $fwrite(lf, "R %0d\n", cyc);
+			if (dut.rx.vol_set) $fwrite(lf, "V %0d %0d\n", cyc, dut.rx.vol);
+			if (dut.rx.hold != hold_d) $fwrite(lf, "H %0d %0d\n", cyc, dut.rx.hold);
 			if (tick_d) $fwrite(lf, "O %0d %0d\n", cyc - 1, dut.engine.sample);
 		end
 	end

@@ -1205,15 +1205,20 @@ atarivox atarivox (
 	.sample (vox_sample)
 );
 
-// Mixed into both channels: x4 (Quiet), x8 (Normal), x16 (Loud). The voice
-// peaks near +-2,000 at the chip's full volume, against a TIA channel's
-// 0-21,844 square wave, so x4 sits well under the game and x8 about level
-// with it on hardware. Limited to +-32,767 on a +32,768 bias (the output
+// Mixed into both channels: x4 (Quiet), x8 (Normal), x16 (Loud). Speech
+// peaks near +-1,700 at the default volume, the effects near +-2,900 (up to
+// +-5,700 at Volume 127), against a TIA channel's 0-21,844 square wave, so
+// x4 sits well under the game and x8 about level with it on hardware. Over
+// 24,576 the voice rises at an eighth of the slope (a soft knee: on Loud a
+// loud effect's peaks round off rather than clip; Normal stays under it
+// nearly always), then is limited to +-32,767 on a +32,768 bias (the output
 // filter removes the DC) while on; the sum saturates.
 wire signed [19:0] vox_gain = (atarivox_setting == 2'd3) ? (20'(vox_sample) <<< 4) :
                               (atarivox_setting == 2'd2) ? (20'(vox_sample) <<< 3) : (20'(vox_sample) <<< 2);
-wire signed [15:0] vox_lim  = (vox_gain > 20'sd32767) ? 16'sd32767 :
-                              (vox_gain < -20'sd32767) ? -16'sd32767 : vox_gain[15:0];
+wire signed [19:0] vox_knee = (vox_gain > 20'sd24576)  ? 20'sd24576 + ((vox_gain - 20'sd24576) >>> 3) :
+                              (vox_gain < -20'sd24576) ? -20'sd24576 + ((vox_gain + 20'sd24576) >>> 3) : vox_gain;
+wire signed [15:0] vox_lim  = (vox_knee > 20'sd32767) ? 16'sd32767 :
+                              (vox_knee < -20'sd32767) ? -16'sd32767 : vox_knee[15:0];
 wire        [17:0] vox_add  = vox_on ? 18'(18'(vox_lim) + 18'sd32768) : 18'd0;
 wire        [17:0] mix_l = 18'(core_audio_l) + vox_add;
 wire        [17:0] mix_r = 18'(core_audio_r) + vox_add;

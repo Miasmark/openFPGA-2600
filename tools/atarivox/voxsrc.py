@@ -116,7 +116,7 @@ STATE = dict(
     # the planner
     speed=1, pitch=1, bend=1, volume=1, fast=1, slow=1, slow_next=1, joined=1, after_pause=1, had_sound=1,
     last_voiced=1, prev_code=1, last_ok=1, last=FRAME_WORDS, repeat=1, romptr=1, psave=1, nfr=1, pb=1,
-    abort_req=1, ready_req=1, nb=1, pbend=1,
+    abort_req=1, ready_req=1, power_req=1, hold=1, nb=1, pbend=1,
     # the hand-over: the next record's buffer is ready; samples left in the one playing
     p_ready=1, s_left=1, starved=1,
     # the synthesizer
@@ -392,7 +392,7 @@ def prepare(code, nxt, copy):
     g.buf[pb + H_EFFECT] = effect
     g.buf[pb + H_PITCH] = g.pitch
     g.buf[pb + H_VOL] = g.volume
-    g.buf[pb + H_BEND] = 0 if effect else g.pbend
+    g.buf[pb + H_BEND] = g.pbend
     g.buf[pb + H_PAUSE] = 0
     base = R_PLAN_INDEX + 4 * idx
     if copy:
@@ -719,18 +719,27 @@ def idle():
     tick()
 
 
+def skip_len(c):
+    """What the reference's look-ahead steps over between sounds: Fast, Slow, Stress, Relax, Wait (1 byte), Volume,
+    Speed, Pitch, Bend, Repeat (2); 0 for anything else, which ends the phrase (a pause, Delay, Reset, the ports...)."""
+    if c == 7 or c == 8 or (c >= 14 and c <= 16):
+        return 1
+    if (c >= 20 and c <= 23) or c == 26:
+        return 2
+    return 0
+
+
 def next_sound():
-    """The next sound code ahead, or -1 (a pause or a reset before it, or nothing yet)."""
+    """The next sound code ahead, or -1 (the phrase ends before it, or nothing yet)."""
     j = 0
     while True:
         c = peek(j)
-        if c < 0:
-            return -1
-        if c >= 128 and c != 255:
+        if c >= 128 and c <= 254:
             return c
-        if c <= 6 or c == 30:
+        n = skip_len(c) if c >= 0 else 0
+        if n == 0:
             return -1
-        j = j + (2 if c >= 20 and c <= 30 else 1)
+        j = j + n
 
 
 def slow_ahead():
@@ -738,17 +747,21 @@ def slow_ahead():
     j = 0
     while True:
         c = peek(j)
-        if c < 0 or c >= 128:
-            return 0
         if c == 8:
             return 1
-        j = j + (2 if c >= 20 and c <= 30 else 1)
+        n = skip_len(c) if c >= 0 and c < 128 else 0
+        if n == 0:
+            return 0
+        j = j + n
 
 
 def take_buffer():
-    """Wait until the other buffer is free and the sound playing is near its end."""
+    """Wait until the other buffer is free and the sound playing is near its end. An abort or a clear meanwhile
+    drops the sound read (the reference keeps only the command playing)."""
     while g.p_ready or (g.playing and g.s_left > AHEAD):
         wait()
+    if g.abort_req:
+        restart()
     g.pb = BUF_WORDS * g.nb
 
 
@@ -771,17 +784,18 @@ def pause(ticks):
 
 
 def sound(c):
-    nxt = next_sound()
-    g.slow_next = slow_ahead()
     copies = 1
     if c <= 199:
         copies = max(g.repeat, 1)
     g.repeat = 0
     k = 0
     while k < copies:
-        later = c if k < copies - 1 else nxt
         again = k > 0 or (g.joined and g.prev_code == c and c <= 199)
         take_buffer()
+        # what follows, read as late as the reference reads it (as the sound before ends): bytes sent one a frame
+        # have arrived by then
+        later = c if k < copies - 1 else next_sound()
+        g.slow_next = slow_ahead()
         g.pbend = 4 * roms[R_BEND + g.bend]
         prepare(c, later, again)
         hand_over()
@@ -810,7 +824,11 @@ def main():
 
 
 def main_loop():
-    """Restarted here after an abort."""
+    """Restarted here after an abort or a clear; a power on (serial control W) resets the controls too."""
+    if g.power_req:
+        g.power_req = 0
+        reset_controls()
+        g.prev_code = -1
     g.abort_req = 0
     g.romptr = 0
     g.repeat = 0
@@ -822,7 +840,7 @@ def main_loop():
     g.had_sound = 0
     while True:
         c = getbyte()
-        if c >= 20 and c <= 30:
+        if (c >= 20 and c <= 26) or (c >= 28 and c <= 30):
             x = getbyte()
             if c == 20:
                 g.volume = min(x, 127)
@@ -853,19 +871,39 @@ def main_loop():
 def svc(st):
     """The planner's poll found st (in 0) not zero: the flags, and while the output FIFO has room a chip sample,
     through the low pass twice (the FIFO is read at every tick, 16,052 Hz)."""
-    if st & 4:
-        g.abort_req = 1
-        g.playing = 0
-        g.p_ready = 0
-        g.s_left = 0
-    if st & 8:
-        g.ready_req = 1
+    if st & 110:
+        svc_flags(st)
+    g.hold = st & 16
     if st & 1:
         x = chip_sample()
         for k in range(2):
             y = lowpass(x)
             out(0, y)
 
+
+def svc_flags(st):
+    """Serial control: an abort (W, also a power on) stops the voice, a clear (R) drops the sound planned next and
+    lets the one playing play on (both restart the planner), a volume written (N) takes effect at once; "Ready"."""
+    if st & 2:
+        g.power_req = 1
+    if st & 4:
+        g.abort_req = 1
+        g.playing = 0
+        g.p_ready = 0
+        g.s_left = 0
+    if st & 32:
+        g.abort_req = 1
+        if g.p_ready:
+            g.p_ready = 0
+            g.nb = 1 - g.nb
+    if st & 64:
+        v = inp(5)
+        g.volume = v
+        g.vol_q = rom[R_VOL + v]
+        if g.p_ready:
+            g.buf[BUF_WORDS * (1 - g.nb) + H_VOL] = v
+    if st & 8:
+        g.ready_req = 1
 
 
 def lowpass(x):
@@ -917,7 +955,7 @@ def chip_sample():
             reset_voice()
         g.playing = 0
     if not g.playing:
-        if not g.p_ready:
+        if not g.p_ready or g.hold:
             g.s_left = 0
             if g.stotal:
                 g.starved = g.starved + 1
@@ -981,7 +1019,7 @@ def ffw(ref, k, effect):
     if ref >= RAMF:
         return g.buf[g.cb + H_FRAMES + ref - RAMF + k]
     v = rom[ref + k]
-    if not effect and k < 3 and v > 0:
+    if k < 3 and v > 0:
         v = v + g.bend_q2
     return v
 
@@ -991,7 +1029,8 @@ def fhz(ref, k, effect):
     if k < 3:
         return ffw(ref, k, effect)
     if effect and ref < RAMF:
-        return rom[ref + 10 + k - 3]
+        v = rom[ref + 10 + k - 3]
+        return v + g.bend_q2 if v > 0 else 0
     return 0
 
 

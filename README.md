@@ -184,7 +184,10 @@ AtariVox's voice; a save waits for the AtariVox to fall silent. The
 SaveKey's and the FA2 flash's contents stay in their own save files. A
 state is taken at a frame boundary, and a load of another game's state, or
 of one made by a build with another state layout, is refused with the
-Pocket's error message.
+Pocket's error message. States saved by 1.1.0 are such states for the
+next release: its new AtariVox voice changed the layout, so they are
+refused (the SaveKey's and FA2's save files are not states, and carry
+over).
 
 **Known limit: sleep restarts the games that save states don't cover.**
 The Pocket's sleep is a save state: it saves one when the Pocket goes to

@@ -38,11 +38,11 @@ BLOB_BYTES = 131072
 HDR_WORDS = 16
 # payload areas, in 32-bit words from the blob's start
 W_CHAIN = 16                # the scan chain, first bit out in bit 31 of the first word
-W_RIOT = 128                # RIOT RAM, 128 bytes, the first in bits 31-24
-W_FA2 = 160                 # FA2 work RAM, 256 bytes
-W_AVOX = 224                # AtariVox register file and data memory, words 0-767
-W_CDATA = 992               # the SRAM's cartridge byte register at the freeze (bits 7-0; the rest 0)
-W_GAP = 993                 # unused, 0
+W_RIOT = 144                # RIOT RAM, 128 bytes, the first in bits 31-24 (the chain has 128 words, 4,096 bits)
+W_FA2 = 176                 # FA2 work RAM, 256 bytes
+W_AVOX = 240                # AtariVox register file and data memory, words 0-767
+W_CDATA = 1008              # the SRAM's cartridge byte register at the freeze (bits 7-0; the rest 0)
+W_GAP = 1009                # unused, 0
 W_CRAM = 1024               # cartridge RAM, 32 KiB (the SRAM's cart area, bytes 0-32767)
 W_END = 9216                # the live part ends: 36,864 bytes
 CRAM_BYTES = 32768
@@ -75,7 +75,7 @@ HAND = [
     ("virtual_axis5", 245, "slot, per axis {pos16, vel, analog_on, rest, rest_valid}, axes 0-1 phase"),
     ("lightgun", None, "(generated: lightgun.sv)"),
     ("EEPROM_24LC0X", None, "(generated: EEPROM_24LC256.sv, the SaveKey's bus state)"),
-    ("atarivox", 571, "div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, scp, esc}, {wp, rp, count}; avox_engine's 457 bits (with its 16-sample output FIFO) and its RAMs' 47 address bits"),
+    ("atarivox", 597, "div; avox_rx {sync, cnt, bitn, sh, got, got_byte}, {abort_set, ready_set, clear_set, power_set, vol_set, scp, esc, arg, hold, mt0, ma7, sval, vol}, {wp, rp, count}; avox_engine's 461 bits (with its 16-sample output FIFO) and its RAMs' 47 address bits"),
     ("atari2600_pocket", 15, "{ms_div, ms_tick}: the virtual axes' 1 kHz tick"),
 ]
 
@@ -158,7 +158,17 @@ def doc_text():
     return "\n".join(t)
 
 
+def fits():
+    """The chain must fit its words (16 to W_RIOT): a longer chain would overwrite the RIOT RAM's."""
+    n, room = chain_bits(), 32 * (W_RIOT - W_CHAIN)
+    if n > room:
+        raise SystemExit("savestate.py: the chain's %d bits do not fit its %d words (%d bits): move W_RIOT and the "
+                         "areas after it up" % (n, W_RIOT - W_CHAIN, room))
+    return room - n
+
+
 def gen(check):
+    fits()
     bad = 0
     p = pkg_text()
     if not os.path.exists(PKG) or open(PKG).read() != p:

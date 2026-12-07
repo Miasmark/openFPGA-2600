@@ -75,10 +75,12 @@ def _shl(x, n):
 class PyRun:
     """voxsrc.py run as Python on a list of codes."""
 
-    def __init__(self, codes, check=True):
+    def __init__(self, codes, check=True, arrive=None):
         import voxsrc as S
         self.S = S
         self.codes = list(codes)
+        # arrive[i]: the chip sample (8,026 Hz) from which byte i is in the FIFO; None: all at once
+        self.arrive = list(arrive) if arrive is not None else [0] * len(self.codes)
         self.pos = 0
         self.peek_at = 0
         self.rng = 0x2545F491
@@ -119,10 +121,10 @@ class PyRun:
             self.rng = self._xs(self.rng)
             return (self.rng >> 16) - 32768
         if port == 3:
-            return min(len(self.codes) - self.pos, 64)
+            return min(self._here() - self.pos, 64)
         if port == 4:
             j = self.pos + self.peek_at
-            return self.codes[j] if j < len(self.codes) else -1
+            return self.codes[j] if j < self._here() else -1
         if port == 6:
             self.rng2 = self._xs(self.rng2)
             return (self.rng2 >> 16) - 32768
@@ -134,9 +136,19 @@ class PyRun:
         elif port == 1:
             self.peek_at = x
 
+    def _here(self):
+        """bytes arrived by now (the time: the chip samples written)"""
+        now = len(self.out) // 2
+        n = 0
+        while n < len(self.codes) and self.arrive[n] <= now:
+            n += 1
+        return n
+
     def tick(self):
-        # the planner waits for a byte: in Python mode the codes have all been read
-        raise Done()
+        # the planner waits for a byte: done once every code has been read, else time goes on
+        if self.pos >= len(self.codes):
+            raise Done()
+        self.S.svc(1)
 
     def wait(self):
         self.S.svc(1)
@@ -160,8 +172,8 @@ class PyRun:
         return self.out
 
 
-def run_python(codes, check=True):
-    return PyRun(codes, check).run()
+def run_python(codes, check=True, arrive=None):
+    return PyRun(codes, check, arrive).run()
 
 
 # ================================================================== the compiler

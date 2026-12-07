@@ -25,6 +25,7 @@ https://github.com/Miasmark/openFPGA-2600
 | PLL and PLL reconfiguration IP (generated) | `src/fpga/core/pll/` | Intel | Intel Program License (file headers): for use with Intel devices | Built |
 | Core template glue (`core_top.v`, `core_bridge_cmd.v`) | `src/fpga/core/` | Analogue, modified for this port | Analogue's APF terms | Built |
 | Pocket wrapper, audio filter, PLL setup, ARIA and DARIA (`src/fpga/core/bupchip/`), the AtariVox voice (`src/fpga/core/atarivox/`), the Supercharger loader (`ar_stub`), sim, tools | `src/fpga/core/`, `sim/`, `tools/` | openFPGA-7800 and this project | MIT (`LICENSE`) | Built (HDL) |
+| The AtariVox voice's model: its sound tables (the plans, frames and tables in the data ROM), the rules that join sounds and the synthesis, ported from Andrew Davie's SpeakJet library (https://github.com/andrew-davie/SpeakJet, measured from two real AtariVoxes; not vendored: `tools/atarivox/speakjet_ref/build.sh` fetches it for the tests) | `tools/atarivox/vox_rom2.py`, `voxsrc.py`, `sjport.py`, `sjfx.py`, `sjeng.py`; `src/fpga/core/atarivox/vox_drom.*`, `vox_irom.*` | Andrew Davie | MIT (`LICENSES/SpeakJet-library-MIT.txt`) | Built (the ROM images) |
 | MiSTer's PLL (generated) | `src/fpga/mister/rtl/pll.v`, `pll/` | Intel | Intel Program License (file headers) | Repo only |
 | Video mixer | `src/fpga/mister/rtl/video_mixer_plus.sv` | Alexey Melnikov (Sorgelig) | GPL | Repo only |
 | ARM7TDMI core | `src/fpga/mister/rtl/arm7tdmi/arm7tdmi_core.sv` | Robert Peip and the GBA_MiSTer contributors | GPL-2.0-only (`LICENSES/GPL-2.0.txt`) | Repo only (the simulation reference DARIA was checked against) |
@@ -64,7 +65,7 @@ The bitstream contains these memory images:
 | `ooo.mif` | `src/fpga/mister/rtl/` | The MiSTer core's "unsupported cartridge" screen, shown for BUS, ELF and refused A78 images | MIT (MiSTer core) |
 | `NWARM`, `NCOOL`, `NHOT`, `PWARM`, `PCOOL`, `PHOT` `.mif` | `src/fpga/mister/rtl/palettes/` | The MiSTer 7800 core's colour palettes (Robert Tuccitto's), which the TIA's colours index | MIT (MiSTer core) |
 | `ar_stub.mif` | `src/fpga/core/` | The core's own Supercharger loader, assembled from `ar_stub.asm` | MIT (`LICENSE`) |
-| `vox_irom.mif`, `vox_drom.mif` | `src/fpga/core/atarivox/` | The AtariVox speech engine's program and tables ([docs/ATARIVOX.md](docs/ATARIVOX.md)) | MIT (`LICENSE`) |
+| `vox_irom.mif`, `vox_drom.mif` | `src/fpga/core/atarivox/` | The AtariVox speech engine's program and tables ([docs/ATARIVOX.md](docs/ATARIVOX.md)), derived from Andrew Davie's SpeakJet library | MIT (`LICENSE`), and Andrew Davie's MIT notice (`LICENSES/SpeakJet-library-MIT.txt`) |
 | `build_id.mif` | `src/fpga/apf/` | The build date and ID, written at build time by `apf/build_id_gen.tcl` | Analogue's APF terms |
 
 `src/fpga/mister/rtl/mem0.mif` (the MiSTer core's "no cartridge" screen) is
@@ -94,7 +95,8 @@ Pocket's library.
 
 `tools/package.sh` puts these in `Cores/Miasmark.2600/licenses/` in every
 release zip: this project's `LICENSE`, this file, every text in `LICENSES/`
-(`GPL-2.0.txt`, `GPL-3.0.txt`), the MiSTer core's `LICENSE`,
+(`GPL-2.0.txt`, `GPL-3.0.txt`, `SpeakJet-library-MIT.txt`: Andrew Davie's
+copyright and permission notice for the AtariVox tables), the MiSTer core's `LICENSE`,
 analogue-pocket-utils' `LICENSE`, and Analogue's APF Software License
 Agreement (`Analogue-APF-Software-License.txt`), copied word for word from
 its source header.

@@ -33,8 +33,10 @@ Instruction word (42 bits):
   in   d,port     out port,a
 
 mem[] is the register file's block RAM: words 0-127 are r0-r127, 128-1023 data.
-Ports: in 0 = status (bit 0 the output FIFO has room for two samples, bit 2
-abort, bit 3 say "Ready"; reading clears bits 2 and 3), in 1 = the next
+Ports: in 0 = status (bit 0 the output FIFO has room for two samples, bit 1
+power on (serial control W), bit 2 abort, bit 3 say "Ready", bit 4 hold
+(S..T, as it is), bit 5 clear (R), bit 6 a volume written (in 5 gives it);
+reading clears all but 0 and 4), in 1 = the next
 FIFO byte (reading pops it), in 2 and in 6 = two 32-bit xorshifts (13, 17,
 5; each read steps its own and returns its top 16 bits less 32768), in 3 =
 the bytes in the FIFO, in 4 = the FIFO byte at the peek index (-1 past the
@@ -229,9 +231,14 @@ class Engine:
         self.clk = 0
         self.abort = 0
         self.ready = 0
+        self.clear = 0
+        self.power = 0
+        self.volf = 0
+        self.vol = 0
+        self.hold = 0
         self.fifo = []
         self.fifo_clk = []        # the clock each byte arrived
-        self.events = []          # (clk, kind, value), sorted: kind "byte", "abort", "ready"
+        self.events = []          # (clk, kind, value), sorted: "byte", "abort", "ready", "clear", "power", "vol", "hold"
         self.rng, self.rng2 = RNG_SEED, RNG2_SEED
         self.peek = 0
         self.ofifo = []
@@ -281,12 +288,22 @@ class Engine:
                 if len(self.fifo) < 64:
                     self.fifo.append(v)
                     self.fifo_clk.append(c)
-            elif kind == "abort":
+            elif kind in ("abort", "clear", "power"):
+                # power: serial control W, an abort that resets the controls as well
                 self.fifo = []
                 self.fifo_clk = []
-                self.abort = 1
+                if kind == "clear":
+                    self.clear = 1
+                else:
+                    self.abort = 1
+                    self.power |= kind == "power"
             elif kind == "ready":
                 self.ready = 1
+            elif kind == "vol":
+                self.volf = 1
+                self.vol = v
+            elif kind == "hold":
+                self.hold = v
 
     def step(self):
         w = self.iw[self.pc]
@@ -344,8 +361,9 @@ class Engine:
             npc = a & (IROM_WORDS - 1)
         elif op == "in":
             if imm == 0:
-                res = (1 if len(self.ofifo) <= OUT_DEPTH - 2 else 0) | (self.abort << 2) | (self.ready << 3)
-                self.abort = self.ready = 0
+                res = ((1 if len(self.ofifo) <= OUT_DEPTH - 2 else 0) | (self.power << 1) | (self.abort << 2) |
+                       (self.ready << 3) | (self.hold << 4) | (self.clear << 5) | (self.volf << 6))
+                self.abort = self.ready = self.clear = self.power = self.volf = 0
             elif imm == 1:
                 res = self.fifo.pop(0) if self.fifo else 0
                 if self.fifo_clk:
@@ -359,6 +377,8 @@ class Engine:
                 # registered a clock ahead: a byte that arrived on the clock before is not seen yet
                 n = sum(1 for c in self.fifo_clk if c <= last - 2)
                 res = self.fifo[self.peek] if self.peek < n else -1
+            elif imm == 5:
+                res = self.vol
             elif imm == 6:
                 self.rng2 = _xs(self.rng2)
                 res = (self.rng2 >> 16) - 32768

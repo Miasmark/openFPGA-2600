@@ -40,6 +40,10 @@ jobs:
             echo "::warning::Timing requirements not met"
           fi
 
+      - name: Fit summary
+        working-directory: src/fpga
+        run: cat output_files/ap_core.fit.summary || true
+
       - name: Package
         run: tools/package.sh
 

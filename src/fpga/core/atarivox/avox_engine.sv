@@ -18,8 +18,8 @@
 // says it has room for two.
 //
 // Save states (docs/SAVESTATE.md): every register is in the scan chain
-// (ss_si in, ss_so out), 504 bits: {st, pc, res, maddr, b_hold, npc,
-// f_abort, f_ready, rng, rng2, peek_r}, the output FIFO's 16 words, {owp,
+// (ss_si in, ss_so out), 508 bits: {st, pc, res, maddr, b_hold, npc,
+// f_abort, f_ready, f_clear, f_power, f_vol, hold_r, rng, rng2, peek_r}, the output FIFO's 16 words, {owp,
 // orp, ocnt, sample} and the three RAMs' read addresses of the last clock
 // the engine ran (a_irom, a_drom, a_rfa, a_rfb). While frozen (ss_en or
 // ss_frz high) each RAM reads at that address, so its output register holds
@@ -45,6 +45,11 @@ module avox_engine (
 	input  logic        tick,              // a sample out of the output FIFO
 	input  logic        abort_set,         // status (in 0): set pulses; cleared when read
 	input  logic        ready_set,
+	input  logic        clear_set,
+	input  logic        power_set,
+	input  logic        vol_set,
+	input  logic  [6:0] vol,               // in 5
+	input  logic        hold,              // in 0 bit 4, a clock later
 
 	// the code FIFO: in 1 pops, in 3 counts, in 4 peeks where out 1 says
 	input  logic  [7:0] fifo_q,
@@ -191,7 +196,7 @@ module avox_engine (
 		xs = y ^ (y << 5);
 	endfunction
 	/* verilator lint_off PROCASSINIT */
-	logic        f_abort = 1'b0, f_ready = 1'b0;
+	logic        f_abort = 1'b0, f_ready = 1'b0, f_clear = 1'b0, f_power = 1'b0, f_vol = 1'b0, hold_r = 1'b0;
 	logic [31:0] rng = 32'h2545F491, rng2 = 32'h9E3779B9;
 	logic  [5:0] peek_r = 6'd0;
 	logic [15:0] ofifo [0:15];
@@ -209,11 +214,12 @@ module avox_engine (
 	logic [31:0] in_data;
 	always_comb begin
 		case (imm[2:0])
-			3'd0:    in_data = {28'd0, f_ready, f_abort, 1'b0, ocnt <= 5'd14};
+			3'd0:    in_data = {25'd0, f_vol, f_clear, hold_r, f_ready, f_abort, f_power, ocnt <= 5'd14};
 			3'd1:    in_data = {24'd0, (fifo_count != 7'd0) ? fifo_q : 8'd0};
 			3'd2:    in_data = {{16{~rng_n[31]}}, ~rng_n[31], rng_n[30:16]};
 			3'd3:    in_data = {25'd0, fifo_count};
 			3'd4:    in_data = peek_valid ? {24'd0, peek_q} : 32'hFFFFFFFF;
+			3'd5:    in_data = {25'd0, vol};
 			3'd6:    in_data = {{16{~rng2_n[31]}}, ~rng2_n[31], rng2_n[30:16]};
 			default: in_data = 32'd0;
 		endcase
@@ -250,8 +256,8 @@ module avox_engine (
 	wire [255:0] ofv_s = {peek_r[0], ofv[255:1]};   // the FIFO's words shifted one bit along the chain
 
 	always_ff @(posedge clk) if (ss_en) begin
-		{st, pc, res, maddr, b_hold, npc, f_abort, f_ready, rng, rng2, peek_r} <=
-			{ss_si, st, pc, res, maddr, b_hold, npc, f_abort, f_ready, rng, rng2, peek_r[5:1]};
+		{st, pc, res, maddr, b_hold, npc, f_abort, f_ready, f_clear, f_power, f_vol, hold_r, rng, rng2, peek_r} <=
+			{ss_si, st, pc, res, maddr, b_hold, npc, f_abort, f_ready, f_clear, f_power, f_vol, hold_r, rng, rng2, peek_r[5:1]};
 		for (int i = 0; i < 16; i++)
 			ofifo[i] <= ofv_s[255 - 16 * i -: 16];
 		{owp, orp, ocnt, sample, a_irom, a_drom, a_rfa, a_rfb} <=
@@ -266,6 +272,10 @@ module avox_engine (
 			pc      <= 12'd0;
 			f_abort <= 1'b0;
 			f_ready <= 1'b0;
+			f_clear <= 1'b0;
+			f_power <= 1'b0;
+			f_vol   <= 1'b0;
+			hold_r  <= 1'b0;
 			rng     <= 32'h2545F491;
 			rng2    <= 32'h9E3779B9;
 			peek_r  <= 6'd0;
@@ -300,6 +310,10 @@ module avox_engine (
 			// flags: a read clears them; a set on the same edge wins
 			f_abort <= (f_abort & ~rd_st) | abort_set;
 			f_ready <= (f_ready & ~rd_st) | ready_set;
+			f_clear <= (f_clear & ~rd_st) | clear_set;
+			f_power <= (f_power & ~rd_st) | power_set;
+			f_vol   <= (f_vol & ~rd_st) | vol_set;
+			hold_r  <= hold;
 		end
 	end
 

@@ -75,16 +75,18 @@ apply the envelope; mixer 5 sums and applies the master volume.
 | 200-254 | Effects: robot, alarm, beep, "biological" (10 each), DTMF 0-9 * #, sonar ping, pistol shot, "WOW" |
 | 255 | End of phrase |
 
-**Serial control mode.** `\` (`$5C`) and the character after it are an
-escape, both consumed. `\0` enters a mode that sets synthesizer registers
-directly (`8J0N`, `1J500N`, ...); a backslash followed by anything else
-leaves it, or keeps the chip out of it (a digit 1-7 is another node; a
-non-numeric character ends the mode). Inside it, `R` clears the 64-byte
-buffer, `V` says "Ready", `W` resets, `X` leaves, `S` and `T` stop and
-restart speaking. A receiver has to recognise all of it, at least so as not
-to speak it. Star Raiders (7800, 2026) opens with `\V0 ` and its speech; the
-first version of the receiver took `\V` as entering the mode and swallowed
-the rest (fixed in 2.2.2).
+**Serial control mode.** `\` (`$5C`) starts an escape. `\0` enters a mode
+that sets synthesizer registers directly (`8J0N`, `1J500N`, ...); a
+backslash and another digit is another node, and a backslash and any other
+character leaves the mode. Inside it, `R` clears the 64-byte buffer, `V`
+says "Ready", `W` resets, `X` leaves, `S` and `T` stop and restart speaking.
+A receiver has to recognise all of it, at least so as not to speak it. Star
+Raiders (7800, 2026) opens with `\V0 ` and its speech; the first version of
+the receiver took `\V` as entering the mode and swallowed the rest (fixed in
+2.2.2). A backslash is only an escape where a code could start: the byte
+after a command that takes a value (20-26, 28-30) is that value, so Pitch 92
+(`22, 92`) sets the pitch. The first receiver took that 92 as an escape and
+lost the pitch and the next two sounds (fixed after 1.1.0).
 
 **Not published:** the "MSA" database, the oscillator settings and
 movements behind each allophone and effect. Ours will be written by ear.
@@ -107,8 +109,8 @@ in bank 4 at `$4C8C`):
 - One entry plays alarm A5 five times: `RESET REPEAT=5 A5`.
 
 So the receiver must handle serial control mode at least for `R` (clear the
-64-byte buffer and stop), `V` (say "Ready") and `X`, and must never speak
-the escape bytes.
+64-byte buffer), `V` (say "Ready") and `X`, and must never speak the escape
+bytes.
 
 ## What games send: Juno First
 
@@ -295,7 +297,7 @@ and it computes the sound.
 
 | Part | What |
 |---|---|
-| `avox_rx.sv` | The serial input: 8N1, a bit every 744 clk_sys; serial control mode (`\0` enters; `\` and anything else, or `X`, leaves; R clears and stops, V says "Ready", W resets, the rest is swallowed); the 64-byte buffer, with DOWN low from 32 bytes |
+| `avox_rx.sv` | The serial input: 8N1, a bit every 744 clk_sys; a command's value byte taken as it is; serial control mode as Andrew Davie's library has it (`\0` enters; `\` and another digit or character, or `X`, leaves; outside the mode `\` and a non-digit passes the character on; R clears the buffer and lets the sound playing finish, W powers on (buffer, voice and controls), S holds and T releases the voice, an N write to register 7 sets the volume at once, V says "Ready"; the rest is swallowed); the 64-byte buffer, with DOWN low from 32 bytes |
 | `avox_engine.sv` | 4 clocks an instruction (3.6 million a second); 128 registers and 896 words of data memory in two block RAM copies; one 27x27 multiplier (also by a 16-bit constant, `muli`); a 20,480 x 20-bit data ROM; a 4,096 x 42-bit program ROM; two 32-bit xorshift noise sources; a 16-sample output FIFO read at every tick |
 | `atarivox.sv` | The 16,052 Hz tick (892 clk_sys, 884 on the PAL clock: two a chip sample at 8,026 Hz) and the two above; the engine's sample two bits down for the mix |
 | `tools/atarivox/voxsrc.py` | The program, in a small part of Python: the planner (codes in, each sound's plan out as a record: segments, frames, parameters) and the synthesizer (Davie's model: chip samples, the AtariVox's low pass every tick). Run as Python it is the specification |
@@ -314,13 +316,17 @@ ALMs (86%), 212 M10K and 13 DSP, the tightest path DARIA's guard pair.
 The new engine's full build (Quartus in CI) meets timing.
 
 **Mixing.** A real AtariVox has its own audio jack. Here the voice is mixed
-into both channels: x4, x8 or x16 (*AtariVox Voice*: Quiet, Normal, Loud),
-limited to +-32,767 on top of the core's output. The mix takes the engine's
-sample two bits down, which keeps the first engine's level: speech at
-volume 96 peaks near +-1,700, the effects at full volume near +-2,900.
-A TIA channel swings 0-21,844 as a square wave: the first test build's x1,
-x2 and x4 left the voice hard to hear even on Loud (owner's hardware test),
-so each level moved up two steps.
+into both channels: x4, x8 or x16 (*AtariVox Voice*: Quiet, Normal, Loud).
+The mix takes the engine's sample two bits down, which keeps the first
+engine's level: speech at volume 96 peaks near +-1,700, the effects near
++-2,900 (up to +-5,700 at Volume 127). A TIA channel swings 0-21,844 as a
+square wave: the first test build's x1, x2 and x4 left the voice hard to
+hear even on Loud (owner's hardware test), so each level moved up two
+steps. On Loud the loudest effects reach past full scale (at volume 96,
+924 of 1.3 million samples over the test items; at 127, 7,037), so above
+24,576 the voice rises at an eighth of the slope, a soft knee that rounds
+those peaks off instead of clipping them, then is limited to +-32,767 on
+top of the core's output.
 
 ## The plan
 
@@ -462,15 +468,24 @@ specification: 1.43 / 1.45 / 1.14 dB against the reference (allophones,
 effects, phrases), the noise floor above. `voxc.py` compiles the same
 functions to the engine's instructions: functions called from one place
 written into their callers, locals sharing registers where their lives
-don't overlap, the synthesizer's busiest state in pinned registers. 3,961
-of 4,096 program words, 657 of the 768 data words a save state keeps.
+don't overlap, the synthesizer's busiest state in pinned registers. 4,028
+of 4,096 program words, 658 of the 768 data words a save state keeps.
 
-How it runs: the planner reads codes (looking ahead in the FIFO for the
-next sound, `out 1` / `in 4`) and writes each sound into one of two record
-buffers once the sound playing has 120 samples left; at every function
-entry and loop it polls `in 0`, and while the output FIFO has room for two
-samples the synthesizer computes a chip sample and puts it through the low
-pass twice. Departures from `sjeng.py` / `sjfx.py`, all in the
+How it runs: the planner reads codes and writes each sound into one of two
+record buffers once the sound playing has 120 samples left; at every
+function entry and loop it polls `in 0`, and while the output FIFO has room
+for two samples the synthesizer computes a chip sample and puts it through
+the low pass twice. Whether a sound runs into the next is read then, by
+looking ahead in the FIFO (`out 1` / `in 4`) past the codes the library's
+look-ahead steps over (Fast, Slow, Stress, Relax, Wait, Volume, Speed,
+Pitch, Bend, Repeat; anything else, Reset included, ends the phrase): as
+late as the library reads it, so bytes a game sends one a frame or at the
+serial line's speed have arrived (read when the sound was planned, a
+phrase fed that way broke into separate sounds, 10-40 ms gaps between
+them). Serial control reaches the program as `in 0`'s flags: W stops the
+voice and resets the controls, R drops the sound planned next (the one
+playing plays on), S..T starts no record, an N write to the volume
+(`in 5`) takes effect on the sound playing. Departures from `sjeng.py` / `sjfx.py`, all in the
 specification: the voice's place for the next sound is the last
 segment's end frame as planned (the planner runs ahead of the voice);
 glides interpolate by t (Q16, one division a segment for its reciprocal)
